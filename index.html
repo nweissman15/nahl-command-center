@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAHL Command Center</title>
+<meta name="claude:search" content="A hockey league command center web app with a dark grouped sidebar, a slim top bar and roomy white cards: league overview with division cards and a since-you-last-looked feed, team and player pages with ratings, scouting shortlist, lineup builder, data-quality checks, marketing studio and a tablet stat tracker. Includes a guided demo and a feedback panel. Runs on a synthetic demo league.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F3F4F6,#0F1114);--card:light-dark(#FFFFFF,#181B1F);--ink:light-dark(#14171C,#ECEEF1);--mut:light-dark(#5F6773,#A2AAB4);--line:light-dark(#E3E6EA,#2A2E34);--soft:light-dark(#F1F3F5,#21252A);--side:#14171C;--red:#C8102E;--blue:light-dark(#1D4E89,#86B4EC);--org:light-dark(#A84B0F,#F0A06B);--vio:light-dark(#5E4B8B,#BBA9E6);--good:light-dark(#17693A,#7FD39C);--btn:light-dark(#14171C,#ECEEF1);--btnink:light-dark(#FFFFFF,#14171C)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 'Plus Jakarta Sans',system-ui,sans-serif;overflow-x:clip}
+h1{font-size:34px;line-height:1.1;margin:0;font-weight:700;letter-spacing:-.01em}h2{font-size:20px;margin:0 0 4px;font-weight:700}h3{font-size:16px;margin:0;font-weight:700}
+.num{font-family:'Barlow Condensed',sans-serif;font-weight:700;letter-spacing:.01em}
+a{color:var(--blue);font-weight:600;text-decoration:none}a:hover{text-decoration:underline}
+button,select,input,textarea{font:inherit;font-size:15px;color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:42px;padding:0 16px;border-radius:9px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:600;color:var(--ink);text-decoration:none}
+.btn:hover{text-decoration:none;border-color:var(--mut)}.btn.pri{background:var(--btn);color:var(--btnink);border-color:var(--btn)}.btn:disabled{opacity:.45;cursor:default}
+select,input[type=text],input[type=number],input[type=search],textarea{min-height:42px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}th{font-size:12px;color:var(--mut);font-weight:600;text-align:right;padding:8px 10px;white-space:nowrap}td{padding:11px 10px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child,.l{text-align:left}td:not(:first-child){white-space:nowrap}th.sort{cursor:pointer}th.sort:hover{color:var(--ink)}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-top:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<style>
+.app{display:flex;min-height:100vh}
+.side{flex:none;width:248px;background:var(--side);color:#E8EAED;display:flex;flex-direction:column;padding:22px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.logo{display:flex;align-items:center;gap:10px;padding:0 8px 22px}.logo .mk{width:38px;height:38px;border-radius:9px;background:var(--red);display:grid;place-items:center;font:700 20px 'Barlow Condensed',sans-serif;color:#fff}
+.logo b{display:block;font:700 22px/1 'Barlow Condensed',sans-serif;letter-spacing:.06em}.logo span{font-size:12px;color:#9AA2AC}
+.grp{font-size:11px;font-weight:700;letter-spacing:.1em;color:#8B939D;padding:16px 10px 6px}
+.side a{display:flex;align-items:center;gap:10px;color:#D3D7DC;font-weight:500;font-size:14px;padding:9px 10px;border-radius:8px;text-decoration:none}
+.side a:hover{background:#1E2228;color:#fff}.side a.on{background:#242931;color:#fff;box-shadow:inset 3px 0 0 var(--red)}
+.side .badge{margin-left:auto;background:var(--red);color:#fff;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px}
+.dot{width:9px;height:9px;border-radius:3px;flex:none}
+.me{margin-top:auto;border-top:1px solid #2A2F36;padding:16px 10px 0;font-size:13px}.me b{display:block;color:#fff}.me span{color:#9AA2AC}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-size:12px;font-weight:600;color:var(--mut);background:var(--card)}
+.me .pill{margin-top:8px;background:transparent;border-color:#3A4048;color:#C9CED4}
+.wrap{flex:1;display:flex;flex-direction:column}
+.bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 32px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.crumb{font-size:14px;color:var(--mut)}.crumb b{color:var(--ink)}
+main{padding:30px 32px 80px;max-width:1180px;width:100%}
+.lead{color:var(--mut);margin:8px 0 26px;max-width:70ch}
+.sec{margin:34px 0 14px}.sec p{margin:2px 0 0;color:var(--mut);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+.grid{display:grid;gap:18px}.g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))}.g3{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}.g4{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.kpi .k{font-size:13px;color:var(--mut)}.kpi .v{font:700 40px/1.1 'Barlow Condensed',sans-serif;margin:4px 0 2px}.kpi .n{font-size:13px;color:var(--mut)}
+.ent{border-top:4px solid var(--c,var(--red));display:flex;flex-direction:column;gap:14px}
+.kv{display:grid;grid-template-columns:130px minmax(0,1fr);gap:6px 16px;font-size:14px;margin:0}.kv dt{color:var(--mut)}.kv dd{margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{display:inline-flex;align-items:center;gap:6px;background:var(--soft);border-radius:7px;padding:3px 9px;font-size:13px;color:var(--ink);font-weight:500}
+.tag{font-size:12px;font-weight:600;border-radius:999px;padding:2px 10px;background:var(--soft);white-space:nowrap}
+.t-org{color:var(--org);background:light-dark(#FBEFE6,#2B1D13)}.t-blue{color:var(--blue);background:light-dark(#E9F0F9,#15202D)}.t-vio{color:var(--vio);background:light-dark(#F0EDF7,#1F1A2A)}.t-good{color:var(--good);background:light-dark(#E6F4EC,#132219)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.feed ul{list-style:none;margin:8px 0 0;padding:0}.feed li{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);font-size:14px}.feed li:first-child{border-top:0}.feed .b{width:8px;height:8px;border-radius:50%;margin-top:7px;flex:none}.feed li a{margin-left:auto;flex:none}
+.meter{height:8px;background:var(--soft);border-radius:4px;overflow:hidden}.meter i{display:block;height:100%;border-radius:4px;background:var(--blue)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.sp{justify-content:space-between}
+.muted{color:var(--mut)}.small{font-size:13px}.org{color:var(--org)}.blue{color:var(--blue)}.vio{color:var(--vio)}.good{color:var(--good)}
+.toasts{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:30}.toast{background:var(--side);color:#fff;padding:11px 16px;border-radius:10px;font-size:14px}
+.panel{position:fixed;right:20px;bottom:20px;width:min(390px,calc(100vw - 40px));max-height:calc(100vh - 100px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;z-index:20;box-shadow:0 12px 40px rgba(0,0,0,.18)}
+.tracker{background:#1A1D21;color:#E8EAED;border-radius:14px;padding:20px}
+.tracker .btn{background:#262A30;border-color:#363B42;color:#fff}.tracker .btn.on{background:var(--red);border-color:var(--red)}
+.jgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:8px}.jgrid .btn{height:62px;flex-direction:column;justify-content:center;gap:0;padding:0}
+.evgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.evgrid .btn{height:68px;justify-content:center;font-size:16px}
+canvas.cardprev{width:100%;max-width:340px;border-radius:12px;border:1px solid var(--line)}
+.menu{display:none!important}
+@media(max-width:900px){.side{position:fixed;left:0;top:0;z-index:25;transform:translateX(-100%);transition:transform .2s}.side.open{transform:none}.menu{display:inline-flex!important}.bar{padding:10px 16px}.bar .pill,.crumb{display:none}.bar .btn{min-height:38px;padding:0 12px}main{padding:22px 16px 70px}h1{font-size:28px}.kv{grid-template-columns:110px minmax(0,1fr)}}
+</style>
+<div class="app">
+<aside class="side" id="side" aria-label="Main navigation">
+  <div class="logo"><div class="mk" aria-hidden="true">N</div><div><b>NAHL</b><span>Command Center</span></div></div>
+  <div class="grp">LEAGUE</div>
+  <a href="#overview" data-r="overview">Overview <span class="badge" id="nbadge" hidden></span></a>
+  <a href="#quality" data-r="quality">Data quality</a>
+  <a href="#metrics" data-r="metrics">Metric dictionary</a>
+  <div class="grp">HOCKEY OPS</div>
+  <a href="#teams" data-r="teams">Teams</a>
+  <a href="#players" data-r="players">Players and ratings</a>
+  <a href="#lineup" data-r="lineup">Lineups and matchups</a>
+  <a href="#scouting" data-r="scouting">Scouting</a>
+  <div class="grp">MARKETING</div>
+  <a href="#studio" data-r="studio">Marketing studio</a>
+  <div class="grp">PILOT</div>
+  <a href="#tracker" data-r="tracker">Tracker app</a>
+  <a href="#setup" data-r="setup">Setup and rollout</a>
+  <div class="grp">DIVISIONS</div>
+  <div id="divnav"></div>
+  <div class="me"><b>League office</b><span>Hockey operations view</span><br><span class="pill">Synthetic demo data</span></div>
+</aside>
+<div class="wrap">
+  <div class="bar"><div class="row"><button class="btn menu" id="menu" aria-label="Open navigation" aria-controls="side">Menu</button><div class="crumb" id="crumb">NAHL</div></div>
+  <div class="row"><span class="pill">● Synthetic data · illustrative only</span><button class="btn" id="fbopen">Feedback</button><button class="btn pri" id="tour">▶ Play demo</button></div></div>
+  <main id="view"><p class="muted">Loading league data…</p></main>
+</div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
