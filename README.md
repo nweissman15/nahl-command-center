@@ -1,6 +1,11 @@
 # NAHL Command Center (prototype)
 
-A working prototype of the NAHL Marketing Command Center: league overview, divisions, team and player pages, ratings built two ways (official stats only, and with tracked stats), scouting shortlist, lineup and matchup builder, data-quality issues, marketing studio and a tablet tracker app.
+A working prototype of the NAHL Command Center. It has two purposes:
+
+- **For teams:** season and game-day decisions. A line optimizer builds the four lines and three pairs that get the most from the roster and shows which players move; game day reads the opponent, sets the focus and builds the lineup; each team gets a weekly decisions page.
+- **For scouts:** evaluating NAHL players for the next level. A prospect board filtered by position, age and commitment, a 0–100 rating built two ways, hidden-value players, side-by-side comparison and a shortlist with notes.
+
+Both run on more stats than the NAHL records today. The site shows which stats are recorded every game, which only at some rinks, and which we're proposing to add (marked ADDED): blocked shots, hits, faceoffs, missed and blocked shot attempts, shots by player at every rink, then takeaways and giveaways.
 
 **All data is synthetic.** The league, teams, players and stats are made up for this demo and are illustrative only.
 

@@ -25,6 +25,9 @@ th:first-child,td:first-child,.l{text-align:left}td:not(:first-child){white-spac
 .scroll{overflow-x:auto}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-top:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+.add{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--blue);border:1px solid currentColor;border-radius:3px;padding:0 4px;margin-left:6px;line-height:15px;vertical-align:1px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}.seg .btn{border:0;border-radius:0;min-height:38px}.seg .btn+.btn{border-left:1px solid var(--line)}
+.slot{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.slot:first-of-type{border-top:0}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -74,23 +77,26 @@ canvas.cardprev{width:100%;max-width:340px;border-radius:12px;border:1px solid v
 <div class="app">
 <aside class="side" id="side" aria-label="Main navigation">
   <div class="logo"><div class="mk" aria-hidden="true">N</div><div><b>NAHL</b><span>Command Center</span></div></div>
-  <div class="grp">LEAGUE</div>
-  <a href="#overview" data-r="overview">Overview <span class="badge" id="nbadge" hidden></span></a>
-  <a href="#quality" data-r="quality">Data quality</a>
+  <a href="#overview" data-r="overview">Home</a>
+  <div class="grp">FOR TEAMS</div>
+  <a href="#myteam" data-r="myteam">My team</a>
+  <a href="#lines" data-r="lines">Line optimizer</a>
+  <a href="#lineup" data-r="lineup">Game day</a>
+  <a href="#teams" data-r="teams">Standings</a>
+  <div class="grp">FOR SCOUTS</div>
+  <a href="#players" data-r="players">Prospect board</a>
+  <a href="#scouting" data-r="scouting">Hidden value</a>
+  <a href="#compare" data-r="compare">Compare players</a>
+  <a href="#shortlist" data-r="shortlist">Shortlist</a>
+  <div class="grp">THE STATS</div>
+  <a href="#stats" data-r="stats">Stats we're adding</a>
   <a href="#metrics" data-r="metrics">Metric dictionary</a>
-  <div class="grp">HOCKEY OPS</div>
-  <a href="#teams" data-r="teams">Teams</a>
-  <a href="#players" data-r="players">Players and ratings</a>
-  <a href="#lineup" data-r="lineup">Lineups and matchups</a>
-  <a href="#scouting" data-r="scouting">Scouting</a>
-  <div class="grp">MARKETING</div>
-  <a href="#studio" data-r="studio">Marketing studio</a>
-  <div class="grp">PILOT</div>
+  <div class="grp">BEHIND THE SCENES</div>
   <a href="#tracker" data-r="tracker">Tracker app</a>
-  <a href="#setup" data-r="setup">Setup and rollout</a>
-  <div class="grp">DIVISIONS</div>
-  <div id="divnav"></div>
-  <div class="me"><b>League office</b><span>Hockey operations view</span><br><span class="pill">Synthetic demo data</span></div>
+  <a href="#quality" data-r="quality">Data quality <span class="badge" id="nbadge" hidden></span></a>
+  <a href="#setup" data-r="setup">Rollout plan</a>
+  <a href="#studio" data-r="studio">League marketing</a>
+  <div class="me"><label for="myteamsel" style="font-size:12px;color:#9AA2AC">My team</label><select id="myteamsel" style="width:100%;margin:6px 0 10px;background:#1E232A;color:#fff;border:1px solid #333A43;border-radius:5px;padding:7px 8px;font-size:13px"></select><span class="pill">Synthetic demo data</span></div>
 </aside>
 <div class="wrap">
   <div class="bar"><div class="row"><button class="btn menu" id="menu" aria-label="Open navigation" aria-controls="side">Menu</button><div class="crumb" id="crumb">NAHL</div></div>
