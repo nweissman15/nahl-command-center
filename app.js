@@ -410,7 +410,7 @@ function feedbackPanel() {
 $('#fbopen').onclick = feedbackPanel;
 $('#menu').onclick = () => $('#side').classList.toggle('open');// ============ shared: added-stat marker, crumbs ============
 const ADD = '<span class="add" title="Not recorded by the NAHL today; part of the proposed added stats">added</span>';
-Object.assign(CRUMB, { overview: () => 'Home', lines: () => 'Line optimizer', lineup: () => 'Game day', teams: () => 'Standings', players: () => 'Prospect board',
+Object.assign(CRUMB, { overview: () => 'Home', lines: () => 'Lineup Optimizer', lineup: () => 'Game day', teams: () => 'Standings', players: () => 'Prospect board',
   scouting: () => 'Hidden value', compare: () => 'Compare players', shortlist: () => 'Shortlist', stats: () => "Stats we're adding", setup: () => 'Rollout plan', studio: () => 'League marketing' });
 const gainTxt = x => (x >= 0 ? '+' : '') + x.toFixed(1);
 const avg = a => { const b = a.filter(v => v != null && !isNaN(v)); return b.length ? sum(b) / b.length : null; };
@@ -515,7 +515,7 @@ VIEWS.lines = () => {
   const moves = roster(u.team).map(p => ({ p, a: slotOf(cur, p.id), b: slotOf(opt, p.id) })).filter(m => m.a !== m.b && (m.a || m.b));
   const ro = roster(u.team).sort((a, b) => a.pos === b.pos ? (rating(b) ?? -1) - (rating(a) ?? -1) : a.pos > b.pos ? -1 : 1);
   const opts = D.teams.slice().sort((a, b) => a.name < b.name ? -1 : 1).map(t => `<option value="${t.id}" ${u.team === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
-  return title('Line optimizer', 'Builds the four forward lines and three defense pairs that get the most out of the roster: the best players on the top lines, and every line with a shooter, a playmaker and someone who defends. Compare it with the lines the coach is using now.') +
+  return title('Lineup Optimizer', 'Builds the four forward lines and three defense pairs that get the most out of the roster: the best players on the top lines, and every line with a shooter, a playmaker and someone who defends. Compare it with the lines the coach is using now.') +
   `<div class="card" style="margin-bottom:18px"><div class="row" style="gap:14px 22px"><label class="small muted row" style="gap:8px">Team <select id="lteam">${opts}</select></label>
   <div class="row" style="gap:8px"><span class="small muted">Build with</span>${seg('basis', u.basis, [['today', "Today's NAHL stats"], ['added', 'With added stats']])}</div>
   <div class="row" style="gap:8px"><span class="small muted">Focus</span>${seg('focus', u.focus, Object.entries(FOCUSL))}</div></div>
@@ -559,7 +559,7 @@ VIEWS.lineup = () => {
   <div class="card ent" style="--c:${DC[o.div]}"><div class="row sp"><h3>The plan: ${esc(FOCUSL[focus])}</h3>${seg('gfocus', focus, Object.entries(FOCUSL))}</div><p style="margin:0">${why}${u.gfocus && u.gfocus !== sug ? ' <span class="muted">(You changed the focus.)</span>' : ''} Start ${shut ? `line ${shut.i + 1} (${shut.l.filter(Boolean).map(q => esc(last(q.p))).join(', ')})` : 'your best defensive line'} against their top line: ${O.lines[0].filter(Boolean).map(q => esc(last(q.p))).join(', ')}.</p></div>
   <div class="row" style="align-items:flex-start;gap:18px;margin-top:18px"><div class="card" style="flex:1 1 240px;max-width:300px"><h3>Who's available?</h3><p class="small muted" style="margin:2px 0 6px">${u.out.size} out</p>
   ${ro.map(p => `<label class="row small" style="border-top:1px solid var(--line);padding:7px 0;gap:10px;flex-wrap:nowrap;cursor:pointer"><input type="checkbox" data-av="${p.id}" ${u.out.has(p.id) ? '' : 'checked'} style="width:17px;height:17px"><span style="flex:1">${esc(p.name)} <span class="muted">${p.role}</span></span><b>${rating(p) ?? '–'}</b></label>`).join('')}</div>
-  <div class="card" style="flex:999 1 480px"><div class="row sp"><h3>Lineup vs ${esc(o.name)}</h3><a class="btn" href="#lines">Open line optimizer</a></div>${L.lines.map((l, i) => unitHTML(l, i, 'F', 'added', focus)).join('')}${L.pairs.map((l, i) => unitHTML(l, i, 'D', 'added', focus)).join('')}
+  <div class="card" style="flex:999 1 480px"><div class="row sp"><h3>Lineup vs ${esc(o.name)}</h3><a class="btn" href="#lines">Open Lineup Optimizer</a></div>${L.lines.map((l, i) => unitHTML(l, i, 'F', 'added', focus)).join('')}${L.pairs.map((l, i) => unitHTML(l, i, 'D', 'added', focus)).join('')}
   <p class="small muted">Extras: ${L.spare.map(q => esc(q.p.name)).join(', ') || 'none'}.</p>
   ${saved.length ? `<h3 style="margin-top:14px">Saved lineups</h3>${saved.map(([k, v]) => `<div class="row sp small" style="border-top:1px solid var(--line);padding:8px 0"><span>${esc(v.saved)}${v.opp ? ' · vs ' + esc(T[v.opp]?.name || v.opp) : ''} · ${v.out?.length || 0} out</span><span class="row"><button class="btn" data-load="${esc(k)}">Load</button><button class="btn" data-del="${esc(k)}">Delete</button></span></div>`).join('')}` : ''}</div></div>
   ${sec(`Opponent report: ${esc(o.name)}`, `${record(o)} · ${ord(standings(o.div).findIndex(t => t.id === o.id) + 1)} in the ${esc(o.div)}`, '<button class="btn" id="ldl">Download report</button>')}
@@ -616,7 +616,7 @@ VIEWS.overview = () => {
   ${sec("Built on more stats than the NAHL records today", 'The basics are recorded every game. Some stats are only recorded at some rinks, and the ones that show a player\'s full value aren\'t recorded at all. We\'re proposing to add them.', '<a class="btn" href="#stats">See the stats we\'re adding</a>')}
   <div class="grid g3">${kpi('Recorded every game', 7, 'goals, assists, penalties, team shots, goalie saves and more')}${kpi('Recorded at some rinks', 2, `player shots (${p0(pshots)} of games) · plus/minus (${p0(onice)})`, 'org')}${kpi('Not recorded: proposed', 7, 'blocks, hits, faceoffs, takeaways, giveaways, missed and blocked shots', 'blue')}</div>
   ${sec('This week')}<div class="grid g2"><div class="card feed"><div class="row"><span class="dot" style="background:var(--red)"></span><h3>${esc(mt.name)}</h3></div><ul>
-    ${gain >= .5 ? li('var(--blue)', `The line optimizer found lines that rate ${gainTxt(gain)} stronger than the current ones.`, '#lines') : ''}
+    ${gain >= .5 ? li('var(--blue)', `The Lineup Optimizer found lines that rate ${gainTxt(gain)} stronger than the current ones.`, '#lines') : ''}
     ${hot ? li('var(--org)', `${esc(hot.name)} is running hot: ${hot.g} goals on ${hot.tr.s} shots. Expect fewer to go in.`, '#player-' + hot.id) : ''}
     ${cold ? li('var(--blue)', `${esc(cold.name)} is due to heat up: ${cold.g} goals on ${cold.tr.s} shots.`, '#player-' + cold.id) : ''}
     ${li('var(--good)', `${record(mt)} · ${ord(standings(mt.div).findIndex(z => z.id === mt.id) + 1)} in the ${esc(mt.div)} · shot share ${p0(mx.sfp)}.`, '#teams', 'Standings')}
@@ -743,7 +743,7 @@ function tourSteps() {
   const hv = D.players.filter(p => p.pos === 'D' && p.delta != null && !p.commit).sort((a, b) => b.delta - a.delta)[0];
   return [['overview', 'Two jobs, one set of stats', 'The Command Center serves NAHL teams making decisions through the season, and scouts evaluating NAHL players for the next level.'],
     ['myteam', 'A team\'s command center', 'Each team sees its decisions for the week, how it compares with its division and the league, and its whole roster rated.'],
-    ['lines', 'The line optimizer', 'It builds the four lines and three pairs that get the most from the roster and shows exactly which players move. Switch between today\'s stats and added stats to see how many spots change.'],
+    ['lines', 'The Lineup Optimizer', 'It builds the four lines and three pairs that get the most from the roster and shows exactly which players move. Switch between today\'s stats and added stats to see how many spots change.'],
     ['lineup', 'Game day', 'Pick the opponent and who is out. The plan reads the opponent, sets the focus and builds the lineup, with matchups and a faceoff plan.'],
     ['players', 'The prospect board', 'Scouts filter every NAHL skater by position, age and whether he\'s committed, ranked by a rating built for the next level.'],
     ['scouting', 'Hidden value', 'The players points undervalue: their rating jumps once blocks, takeaways and faceoffs count.'],
