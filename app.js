@@ -421,10 +421,10 @@ after.studio = () => {
     cx.fillStyle = '#14171C'; cx.fillRect(0, 0, 1080, 1350); cx.fillStyle = '#C8102E'; cx.fillRect(0, 0, 1080, 18); cx.fillRect(80, 1110, 920, 6);
     cx.fillStyle = '#AEB5BD'; cx.font = '700 40px "Barlow Condensed", sans-serif'; cx.fillText((sp ? sp.toUpperCase() + ' ' : 'NAHL · ') + lab, 80, 130);
     cx.fillStyle = '#FFFFFF'; cx.font = '700 360px "Barlow Condensed", sans-serif'; cx.fillText(String(val(p)), 70, 560);
-    cx.fillStyle = '#C9CED4'; cx.font = '500 48px "Plus Jakarta Sans", sans-serif'; cx.fillText(unit + ` in ${p.gp} games`, 84, 650);
+    cx.fillStyle = '#C9CED4'; cx.font = '500 48px "Libre Franklin", sans-serif'; cx.fillText(unit + ` in ${p.gp} games`, 84, 650);
     cx.fillStyle = '#FFFFFF'; cx.font = '700 104px "Barlow Condensed", sans-serif'; cx.fillText(p.name.toUpperCase(), 80, 920);
-    cx.fillStyle = '#C9CED4'; cx.font = '500 42px "Plus Jakarta Sans", sans-serif'; cx.fillText(`#${p.no} · ${t.name} · ${sub(p)}`, 84, 1000);
-    cx.fillStyle = '#8F969E'; cx.font = '400 28px "Plus Jakarta Sans", sans-serif'; cx.fillText(`Synthetic demo data · through ${D.meta.dataDate}`, 80, 1190);
+    cx.fillStyle = '#C9CED4'; cx.font = '500 42px "Libre Franklin", sans-serif'; cx.fillText(`#${p.no} · ${t.name} · ${sub(p)}`, 84, 1000);
+    cx.fillStyle = '#8F969E'; cx.font = '400 28px "Libre Franklin", sans-serif'; cx.fillText(`Synthetic demo data · through ${D.meta.dataDate}`, 80, 1190);
     cx.fillText(u.tpl === 'hits' ? 'Hit: deliberate body contact that separates an opponent from the puck.' : u.tpl === 'blocks' ? 'Blocked shot: the defender who stops an opponent’s shot attempt.' : u.tpl === 'faceoffs' ? 'Faceoff % = faceoffs won ÷ faceoffs taken.' : 'Points = goals + assists, official scoring.', 80, 1240);
   };
   document.fonts?.ready.then(draw); draw();
@@ -448,7 +448,7 @@ VIEWS.tracker = () => {
   `<div class="card" style="margin-bottom:18px"><label class="small muted row" style="gap:8px">Game <select id="tgame" style="flex:1">${G.slice(-60).reverse().map(x => `<option value="${x.id}" ${x.id === u.gid ? 'selected' : ''}>${fmtDate(x.date)} · ${esc(T[x.away].name)} @ ${esc(T[x.home].name)}</option>`).join('')}</select></label></div>
   <div class="tracker"><div class="row sp" style="margin-bottom:16px"><div class="row"><button class="btn ${u.side === 'home' ? 'on' : ''}" data-side="home">${esc(T[g.home].city)} (home)</button><button class="btn ${u.side === 'away' ? 'on' : ''}" data-side="away">${esc(T[g.away].city)}</button></div>
   <div class="row">${[1, 2, 3].map(p => `<button class="btn ${u.per === p ? 'on' : ''}" data-per="${p}">Period ${p}</button>`).join('')}</div></div>
-  <div class="row" style="align-items:flex-start;gap:20px"><div style="flex:1 1 320px"><div class="small" style="color:#AEB5BD;margin-bottom:8px">1 · Tap the player</div><div class="jgrid">${ro.map(p => `<button class="btn ${u.pid === p.id ? 'on' : ''}" data-pl="${p.id}" aria-label="#${p.no} ${esc(p.name)}"><b style="font:700 22px 'Barlow Condensed',sans-serif">${p.no}</b><span style="font-size:10px;color:#C9CED4">${p.role}</span></button>`).join('')}</div></div>
+  <div class="row" style="align-items:flex-start;gap:20px"><div style="flex:1 1 320px"><div class="small" style="color:#AEB5BD;margin-bottom:8px">1 · Tap the player</div><div class="jgrid">${ro.map(p => `<button class="btn ${u.pid === p.id ? 'on' : ''}" data-pl="${p.id}" aria-label="#${p.no} ${esc(p.name)}"><b style="font:700 20px 'Libre Franklin',sans-serif">${p.no}</b><span style="font-size:10px;color:#C9CED4">${p.role}</span></button>`).join('')}</div></div>
   <div style="flex:1 1 360px"><div class="small" style="color:#AEB5BD;margin-bottom:8px">2 · Tap the event · selected: <b style="color:#fff">${u.pid ? '#' + PL[u.pid].no + ' ' + esc(PL[u.pid].name) : 'none'}</b></div>
   <div class="evgrid">${EVS.map(([k, l, ph]) => `<button class="btn" data-ev="${k}" ${!u.pid || (ph && !ph2) ? 'disabled' : ''}>${l}${ph && !ph2 ? ' · phase 2' : ''}</button>`).join('')}<button class="btn" id="undo" ${rec.length ? '' : 'disabled'} style="color:#F0A06B">Undo last</button></div>
   <div style="margin-top:14px;font-size:13px;color:#C9CED4">Last: ${rec.slice(-3).reverse().map(e => `P${e.per} #${PL[e.pid]?.no ?? '?'} ${EVS.find(x => x[0] === e.ev)[1]}`).join(' · ') || 'nothing yet'}</div></div></div>
