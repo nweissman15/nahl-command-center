@@ -31,6 +31,7 @@ th:first-child,td:first-child,.l{text-align:left}td:not(:first-child){white-spac
 .slot{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.slot:first-of-type{border-top:0}
 .demobar{background:#FFF4E5;border:1px solid #F3C98B;color:#6B3D00;border-radius:6px;padding:10px 14px;margin:0 0 18px;font-size:14px}
 body.demo #datapill{background:#FFF4E5;color:#6B3D00;border-color:#F3C98B}
+.teambar{margin:0 0 18px;border-left:4px solid var(--red,#C8102E)}.teampick{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mut)}.teampick select{min-width:260px;font-size:16px;padding:9px 10px}.teambar .teampick span{display:none}@media(max-width:900px){.teampick select{min-width:0;width:100%}.teambar .teampick{width:100%}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -108,6 +109,6 @@ canvas.cardprev{width:100%;max-width:340px;border-radius:12px;border:1px solid v
   <main id="view"><p class="muted">Loading league data…</p></main>
 </div>
 </div>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

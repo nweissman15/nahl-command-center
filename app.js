@@ -213,7 +213,7 @@ VIEWS.team = id => {
   const gk = GKS.filter(g => g.team === t.id);
   const read = (c, lab, txt) => `<div class="card ent" style="--c:${c}"><span class="tag" style="align-self:flex-start">${lab}</span><div>${txt}</div></div>`;
   return `<div class="row" style="gap:10px;margin-bottom:6px"><span class="dot" style="background:${DC[t.div]}"></span><span class="muted small">${esc(t.div)} division · ${ord(pos)} place</span></div>` +
-  title(esc(t.name), `${record(t)} · ${t.pts} points in ${t.gp} games. `) +
+  title(esc(t.name), `${record(t)} · ${t.pts} points in ${t.gp} games. `) + (DEMO() ? '' : `<div style="margin:-8px 0 20px">${teamSel(t.id, 'Switch team')}</div>`) +
   `<div class="grid g4">${kpi('Points %', x.ptsp.toFixed(3).replace(/^0/, ''), `${ord(rank(t.id, 'ptsp'))} in the league`)}${kpi('Goal differential', sgn(x.gd), `${t.gf} for · ${t.ga} against`, x.gd >= 0 ? 'blue' : 'org')}${kpi('Shot share', p0(x.sfp), `${ord(rank(t.id, 'sfp'))} of ${D.teams.length}`)}${DEMO() ? kpi('Faceoff %', pc(x.fo), `added stat · ${ord(rank(t.id, 'fo'))} of ${D.teams.length}`) : kpi('Power-play goals', f2(x.ppg), `per game · ${ord(rank(t.id, 'ppg'))} of ${D.teams.length}`)}</div>
   ${decisions(t)}${sec('Trends')}<div class="grid g3">${hot ? read('var(--orgbar,#D9661F)', 'Likely to cool off', `${plink(hot)} has ${shotTxt(hot)}. From those shots you\'d expect about ${Math.round(hot.xg)}.`) : ''}${cold ? read('#1D4E89', 'Due to heat up', `${plink(cold)} has ${shotTxt(cold)}. From those shots you\'d expect about ${Math.round(cold.xg)}.`) : ''}${hid && hid.delta > 0 ? read('#5E4B8B', 'Hidden value', `${plink(hid)} rates ${rating(hid)} with the added stats, ${rating(hid, 'nahl')} without them.`) : ''}</div>
   ${sec('Recent form')}<div class="grid g2" style="align-items:start"><div class="card"><h3>Last ${last.length} games</h3><p class="small muted" style="margin:2px 0 16px">Each bar is our share of shots on goal that game. Dashed line = 50%.</p>
@@ -227,7 +227,7 @@ VIEWS.team = id => {
   <div class="card"><h3 style="margin-bottom:10px">Goalies</h3>${kvs(gk.map(g => [`#${g.no} ${esc(g.name.split(' ')[1])}`, `${g.gp} GP · ${g.sv == null ? '–' : g.sv.toFixed(3).replace(/^0/, '')} SV% · ${f2(g.gaa)} GAA`]))}</div>
   <div class="card"><h3 style="margin-bottom:10px">Data at this rink</h3>${kvs([['Player shots', p0(x.homeShotsRec) + ' of home games'], ['On-ice players', p0(x.homeOnice) + ' of home games'], ...(DEMO() ? [['Tracker accuracy', pc(t.trackerAcc)]] : []), ['Shots counted, home vs road', f2(x.rinkBias)], ...(DEMO() ? [['College commits', ro.filter(p => p.commit).length]] : [['Roster', `${ro.length} skaters · ${ro.filter(p => p.age != null && p.age <= 18).length} aged 18 or younger`]])])}</div></div>`;
 };
-after.team = id => { const e = $('#tolineup'); if (e) e.onclick = () => { ui.lineup.team = (id || '').toUpperCase(); ui.lineup.out = new Set(); }; };
+after.team = id => { bindTeamSel(true); const e = $('#tolineup'); if (e) e.onclick = () => { ui.lineup.team = (id || '').toUpperCase(); ui.lineup.out = new Set(); }; };
 
 VIEWS.player = id => {
   const p = PL[+id]; if (!p) return '<div class="card">Player not found.</div>';
@@ -441,6 +441,15 @@ const ADD = '<span class="add" title="Not recorded by the NAHL today; part of th
 Object.assign(CRUMB, { demolines: () => 'Lines with added stats', overview: () => 'Home', lines: () => 'Lineup Optimizer', lineup: () => 'Game day', teams: () => 'Standings', players: () => 'Prospect board',
   scouting: () => 'Hidden value', compare: () => 'Compare players', shortlist: () => 'Shortlist', stats: () => "Stats we're adding", setup: () => 'Rollout plan', studio: () => 'League marketing' });
 const gainTxt = x => (x >= 0 ? '+' : '') + x.toFixed(1);
+const teamSel = (cur, label = 'Choose your team') => `<label class="teampick"><span>${label}</span><select class="teamsel" aria-label="${label}">${D.teams.slice().sort((a, b) => a.name < b.name ? -1 : 1).map(t => `<option value="${t.id}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>`;
+function bindTeamSel(goTeam) {
+  document.querySelectorAll('.teamsel').forEach(s => s.onchange = () => {
+    ui.myteam = s.value; try { localStorage.setItem('mcc-team', s.value); } catch (e) {}
+    const ms = $('#myteamsel'); if (ms) ms.value = s.value;
+    ui.lineup.team = s.value; ui.lineup.out = new Set();
+    if (goTeam) go('team-' + s.value.toLowerCase()); else route();
+  });
+}
 const demoBanner = () => `<div class="demobar"><b>Demo league.</b> Teams, players and stats on this page are made up, to show what the stats the NAHL doesn't record would add. <a href="#overview">Back to real NAHL data</a></div>`;
 const avg = a => { const b = a.filter(v => v != null && !isNaN(v)); return b.length ? sum(b) / b.length : null; };
 const seg = (attr, cur, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'pri' : ''}" data-${attr}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
@@ -659,7 +668,7 @@ VIEWS.overview = () => {
   const li = (c, txt, href, lab = 'Open') => `<li><span class="b" style="background:${c}"></span><span>${txt}</span><a href="${href}">${lab}</a></li>`;
   const pshots = sum(G, g => g.shotsRec) / G.length, onice = sum(G, g => g.oniceRec) / G.length;
   return title('NAHL Command Center', `Stats and tools for NAHL coaches making lineup calls, and for scouts deciding who's ready for the next level. Real NAHL stats through ${fmtDate(D.meta.dataDate)}: ${D.meta.games} games so far this season.`) +
-  `<div class="grid g2" style="margin-top:4px"><div class="card ent" style="--c:#C8102E"><div class="row sp"><h3 style="font-size:20px">For teams</h3><span class="tag">Coaches and GMs</span></div>
+  `<div class="card teambar"><div class="row sp" style="gap:12px 20px"><div><b style="font-size:17px">Your team</b><div class="small muted">Everything for teams (My team, Lineup Optimizer, Game day) follows this choice.</div></div>${teamSel(ui.myteam)}</div></div><div class="grid g2" style="margin-top:4px"><div class="card ent" style="--c:#C8102E"><div class="row sp"><h3 style="font-size:20px">For teams</h3><span class="tag">Coaches and GMs</span></div>
   <p style="margin:0">Set your lines, plan for each opponent, and see who's hot and who's cold.</p>
   ${kvs([['My team', `${tlink(mt.id)} · ${record(mt)} · ${ord(standings(mt.div).findIndex(z => z.id === mt.id) + 1)} in the ${esc(mt.div)}`], ['Top line', l1.map(q => esc(last(q.p))).join(' · ')], ['Watch', hot ? `${plink(hot)} is running hot` : cold ? `${plink(cold)} is due to heat up` : 'No big swings right now']])}
   <div class="acts"><a class="btn pri" href="#lines">Optimize lines</a><a class="btn" href="#lineup">Game day</a><a class="btn" href="#myteam">My team</a></div></div>
@@ -679,6 +688,7 @@ VIEWS.overview = () => {
     ${young.slice(0, 2).map(p => li('var(--blue)', `${esc(p.name)} (${esc(T[p.team].city)}, ${p.pos}, age ${p.age}) has a prospect rating of ${fr(prospect(p))}.`, '#player-' + p.id)).join('')}
   </ul></div></div>`;
 };
+after.overview = () => bindTeamSel();
 VIEWS.overviewOld = () => {
   const mt = T[ui.myteam], mx = TT[mt.id], rated = D.players.filter(p => p.full);
   const hidden = D.players.filter(p => p.delta >= 20), uncTop = D.players.filter(p => !p.commit && rating(p) >= 80);
