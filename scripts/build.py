@@ -236,9 +236,36 @@ def pct(v):
     return out
 
 pp, pg, ps = pct(proj), pct(gpr), pct(stay)
-rating = np.clip(np.round(pct((pp + pg + ps) / 3)), 1, 100)
+comp = (pp + pg + ps) / 3
+# Current rating: how good he is now against every player at his position (for coaches and line building).
+rating = np.clip(np.round(pct(comp), 1), 0.1, 100)
+# Prospect rating: the same score compared with what players his age usually score (for scouts).
+# Older players score higher simply because they're older, so each position gets a straight-line fit of score on age
+# and the prospect rating ranks how far above or below that line a player is. Unknown ages get no adjustment.
+ages = np.array([p["age"] if p["age"] is not None else np.nan for p in el], float)
+def zpos(v):   # z-score within position, so the scale has no ceiling
+    out = np.zeros(len(v))
+    for d in (0, 1):
+        m = Dm == d; out[m] = (v[m] - v[m].mean()) / (v[m].std() + 1e-9)
+    return out
+zcomp = (zpos(proj) + zpos(gpr) + zpos(np.log(stay / (1 - stay + 1e-9)))) / 3
+adj = zcomp.copy(); age_fit = {}
+for d in (0, 1):
+    m = (Dm == d) & ~np.isnan(ages)
+    b, a = np.polyfit(ages[m], zcomp[m], 1)
+    age_fit["D" if d else "F"] = dict(per_year_sd=round(float(b), 3), n=int(m.sum()))
+    mm = Dm == d
+    exp_ = np.where(np.isnan(ages[mm]), zcomp[mm].mean(), a + b * ages[mm])
+    adj[mm] = zcomp[mm] - exp_
+adj = np.where(np.isnan(ages), -1e9, adj)
+prospect = np.clip(np.round(pct(adj), 1), 0.1, 100)
+# re-rank among players with a known age only
+for d in (0, 1):
+    m = (Dm == d) & ~np.isnan(ages); r_ = adj[m].argsort().argsort()
+    prospect[m] = np.clip(np.round((r_ + 1) / m.sum() * 100, 1), 0.1, 100)
+print("age effect on the score (standard deviations per year of age):", age_fit)
 for i, p in enumerate(el):
-    p["nahl"] = dict(rating=int(rating[i]), proj=round(float(proj[i]), 2), gp=round(float(gpr[i]), 1), stay=round(float(stay[i]), 3),
+    p["nahl"] = dict(rating=float(rating[i]), prospect=None if np.isnan(ages[i]) else float(prospect[i]), proj=round(float(proj[i]), 2), gp=round(float(gpr[i]), 1), stay=round(float(stay[i]), 3),
                      pPts=int(round(pp[i])), pGp=int(round(pg[i])), pStay=int(round(ps[i])))
 
 # ---------- goalies ----------
@@ -255,7 +282,7 @@ for r in RAW["goalies"]["rows"]:
                         sv=round(svv, 3) if svv else (round(1 - ga / sa, 3) if sa else None), gaa=num(col(c, "GAA"), None), w=num(col(c, "W")), so=num(col(c, "SO"))))
 
 out = dict(meta=dict(synthetic=False, league="NAHL", season="2026-27", dataDate=data_date, games=len(games), source="nahl.com public stats pages",
-                     scrapedAt=RAW.get("scraped_at"), model=MODEL["trained_on"] + ", today's NAHL stats only"),
+                     scrapedAt=RAW.get("scraped_at"), model=MODEL["trained_on"] + ", today's NAHL stats only", ageFit=age_fit),
            teams=teams, players=players, goalies=goalies, games=games, box=box_rows)
 json.dump(out, open("data/nahl.json", "w"), separators=(",", ":"))
 print("data/nahl.json:", len(teams), "teams,", len(players), "skaters,", len(el), "rated,", len(goalies), "goalies,", len(games), "games,", len(box_rows), "box rows, through", data_date)
