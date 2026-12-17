@@ -1,0 +1,38 @@
+name: Update NAHL data
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 10 * * *"   # every morning, about 5-6 AM Eastern
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nahl-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install playwright numpy
+          python -m playwright install --with-deps chromium
+      - name: Read nahl.com
+        run: python scripts/scrape.py
+      - name: Build data.json
+        run: if [ -f scripts/build.py ]; then python scripts/build.py; fi
+      - name: Save
+        run: |
+          git config user.name "nahl-data-bot"
+          git config user.email "nahl-data-bot@users.noreply.github.com"
+          git add data/raw.json; [ -f data.json ] && git add data.json
+          git diff --cached --quiet || git commit -m "NAHL data update $(date -u +%Y-%m-%d)"
+          git push
