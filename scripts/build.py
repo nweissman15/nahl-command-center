@@ -1,0 +1,228 @@
+"""Turn data/raw.json (read from nahl.com) into data.json, the file the Command Center loads.
+
+Ratings use the model in scripts/model.json: trained on NHL player-seasons, using only stats the
+NAHL records today (goals, assists, power-play and shorthanded goals, penalty minutes, plus/minus).
+"""
+import json, math, re, datetime as dt
+from collections import defaultdict
+import numpy as np
+
+RAW = json.load(open("data/raw.json"))
+MODEL = json.load(open("scripts/model.json"))
+
+# Short codes, city and nickname for each team (names as nahl.com writes them).
+TEAMS = {
+    "Aberdeen Wings": ("ABE", "Aberdeen", "Wings"), "Amarillo Wranglers": ("AMA", "Amarillo", "Wranglers"),
+    "Anchorage Wolverines": ("ANC", "Anchorage", "Wolverines"), "Austin Bruins": ("AUS", "Austin", "Bruins"),
+    "Billings Cattle Punchers": ("BIL", "Billings", "Cattle Punchers"), "Bismarck Bobcats": ("BIS", "Bismarck", "Bobcats"),
+    "Corpus Christi IceRays": ("CCI", "Corpus Christi", "IceRays"), "Danbury Hat Tricks": ("DAN", "Danbury", "Hat Tricks"),
+    "El Paso Rhinos": ("ELP", "El Paso", "Rhinos"), "Elmira Aviators": ("ELM", "Elmira", "Aviators"),
+    "Fairbanks Ice Dogs": ("FAI", "Fairbanks", "Ice Dogs"), "Grand Junction River Hawks": ("GJR", "Grand Junction", "River Hawks"),
+    "Houston Bulls": ("HOU", "Houston", "Bulls"), "Idaho Falls Spud Kings": ("IFS", "Idaho Falls", "Spud Kings"),
+    "Janesville Jets": ("JAN", "Janesville", "Jets"), "Johnstown Tomahawks": ("JOH", "Johnstown", "Tomahawks"),
+    "Kenai River Brown Bears": ("KEN", "Kenai River", "Brown Bears"), "Lone Star Brahmas": ("LSB", "Lone Star", "Brahmas"),
+    "Maryland Black Bears": ("MDB", "Maryland", "Black Bears"), "Minnesota Mallards": ("MNM", "Minnesota", "Mallards"),
+    "Minnesota Wilderness": ("MNW", "Minnesota", "Wilderness"), "Minot Minotauros": ("MOT", "Minot", "Minotauros"),
+    "New Hampshire Mountain Kings": ("NHM", "New Hampshire", "Mountain Kings"), "New Jersey Titans": ("NJT", "New Jersey", "Titans"),
+    "New Mexico Ice Wolves": ("NMI", "New Mexico", "Ice Wolves"), "Northeast Generals": ("NEG", "Northeast", "Generals"),
+    "Odessa Jackalopes": ("ODE", "Odessa", "Jackalopes"), "Ogden Mustangs": ("OGD", "Ogden", "Mustangs"),
+    "Oklahoma Warriors": ("OKW", "Oklahoma", "Warriors"), "Philadelphia Rebels": ("PHI", "Philadelphia", "Rebels"),
+    "Pueblo Peppers": ("PUE", "Pueblo", "Peppers"), "Shreveport Mudbugs": ("SHR", "Shreveport", "Mudbugs"),
+    "Springfield Jr. Blues": ("SPR", "Springfield", "Jr. Blues"), "St. Cloud Norsemen": ("STC", "St. Cloud", "Norsemen"),
+    "Watertown Shamrocks": ("WAT", "Watertown", "Shamrocks"), "Wisconsin Windigo": ("WIS", "Wisconsin", "Windigo"),
+}
+
+
+def num(x, d=0):
+    try: return int(str(x).replace(",", "").strip())
+    except Exception:
+        try: return float(str(x).replace(",", "").replace("%", "").strip())
+        except Exception: return d
+
+
+def title(name):
+    s = " ".join(w.capitalize() for w in str(name).replace("\n", " ").split())
+    s = re.sub(r"\b(Mc|Mac)([a-z])", lambda m: m.group(1) + m.group(2).upper(), s)
+    s = re.sub(r"(['\-])([a-z])", lambda m: m.group(1) + m.group(2).upper(), s)
+    return s
+
+
+def key(name): return re.sub(r"[^a-z]", "", str(name).lower())
+
+
+def iso(d):
+    m = re.match(r"([A-Z][a-z]{2}) (\d{1,2}), (\d{4})", d or "")
+    return dt.datetime.strptime(" ".join(m.groups()), "%b %d %Y").date().isoformat() if m else None
+
+
+# ---------- teams ----------
+teams, by_tid, by_logo = [], {}, {}
+for t in RAW["teams"]:
+    code, city, nick = TEAMS.get(t["name"], (re.sub(r"[^A-Z]", "", t["name"].upper())[:3], t["name"], ""))
+    T = dict(id=code, city=city, nick=nick, name=t["name"], div=t["div"], tid=t["team_id"], gp=num(t["GP"]), w=num(t["W"]), l=num(t["L"]),
+             otl=num(t["OTL"]) + num(t["SOL"]), pts=num(t["PTS"]), gf=num(t["GF"]), ga=num(t["GA"]), pim=num(t["PIM"]), streak=t.get("STK") or "")
+    teams.append(T); by_tid[t["team_id"]] = T
+    if t.get("logo"): by_logo[t["logo"]] = T
+
+# ---------- rosters ----------
+bio, num_map = {}, defaultdict(dict)   # player_id -> bio ; team code -> {jersey: player_id}
+for r in RAW["rosters"]:
+    T = by_tid.get(r["team_id"])
+    if not T or not r.get("player_id"): continue
+    pid = r["player_id"]
+    b = dict(pid=pid, name=title(r["name"]), no=num(r["no"], None), pos="G" if r["group"] == "Goalies" else ("D" if r["group"] == "Defensemen" else "F"),
+             team=T["id"], dob=r.get("dob") or "", ht=r.get("height") or "", wt=num(r.get("weight"), None), home=r.get("hometown") or "", hand=r.get("hand") or "",
+             cap=r.get("mark") or "")
+    bio[pid] = b
+    if b["no"] is not None: num_map[T["id"]][b["no"]] = pid
+
+# ---------- schedule and box scores ----------
+boxes = {b["game_id"]: b for b in RAW["boxes"]}
+games, box_rows, data_date = [], [], None
+for g in RAW["schedule"]:
+    b = boxes.get(g["game_id"])
+    H, A = by_tid.get(g["home_id"]), by_tid.get(g["away_id"])
+    if not b or not H or not A or not b.get("scoring") or not b.get("sog"): continue
+    sc, so = b["scoring"], b["sog"]
+    try:
+        tot = sc["head"].index("TOTAL")
+        ag, hg = num(sc["rows"][0][tot]), num(sc["rows"][1][tot])
+        st = so["head"].index("TOTAL"); as_, hs = num(so["rows"][0][st]), num(so["rows"][1][st])
+    except Exception:
+        continue
+    heads = [h.upper() for h in sc["head"]]
+    ot = any(h.startswith("OT") or h == "SO" for h in heads) and any(num(sc["rows"][i][j]) > 0 or "SO" in heads for i in range(2) for j, h in enumerate(heads) if h.startswith("OT") or h == "SO")
+    shootout = "SO" in heads or "SO" in (b.get("status") or "").upper()
+    if "OT" in (b.get("status") or "").upper() or shootout: ot = True
+    date = iso(g["date"]); data_date = max(data_date or date, date)
+    sides = [A, H]
+    skt = b.get("skaters", [])[:2]
+    # tables are normally visitor then home; check with jersey numbers and swap if the other order fits better
+    def fit(tab, T): return sum(1 for r in tab["rows"] if r and num(r[0], None) in num_map[T["id"]])
+    if len(skt) == 2 and fit(skt[0], H) + fit(skt[1], A) > fit(skt[0], A) + fit(skt[1], H): skt = [skt[1], skt[0]]
+    rec_shots, rec_pm = [], []
+    for side, tab in zip(sides, skt):
+        hd = tab["head"]; ix = {k: hd.index(k) for k in ("#", "Skater", "Pos", "G", "A", "PIM", "Shots", "+/-") if k in hd}
+        tot_s, any_pm = 0, False
+        for r in tab["rows"]:
+            if len(r) < len(hd): continue
+            jn = num(r[ix["#"]], None); pid = num_map[side["id"]].get(jn)
+            if pid is None:
+                nm = key(r[ix["Skater"]]); pid = next((p for p, x in bio.items() if x["team"] == side["id"] and key(x["name"]) == nm), None)
+            s = num(r[ix["Shots"]]) if "Shots" in ix else 0; pm = num(r[ix["+/-"]]) if "+/-" in ix else 0
+            tot_s += s; any_pm = any_pm or pm != 0
+            if pid is not None:
+                box_rows.append([g["game_id"], pid, num(r[ix["G"]]), num(r[ix["A"]]), s, None, None, None, None, None, None, None, None, num(r[ix["PIM"]]), pm])
+        rec_shots.append(tot_s == (as_ if side is A else hs)); rec_pm.append(any_pm)
+    games.append(dict(id=g["game_id"], date=date, home=H["id"], away=A["id"], hg=hg, ag=ag, hs=hs, as_=as_, ot=bool(ot and hg != ag), so=bool(shootout),
+                      shotsRec=bool(len(rec_shots) == 2 and all(rec_shots)), oniceRec=bool(len(rec_pm) == 2 and all(rec_pm)), att=num(g.get("att")),
+                      shotsRecHome=bool(rec_shots[1]) if len(rec_shots) == 2 else False))
+games.sort(key=lambda x: (x["date"], x["id"]))
+
+# team shots and data coverage from the box scores
+for T in teams:
+    tg = [x for x in games if T["id"] in (x["home"], x["away"])]; hg_ = [x for x in tg if x["home"] == T["id"]]
+    T["sf"] = sum(x["hs"] if x["home"] == T["id"] else x["as_"] for x in tg); T["sa"] = sum(x["as_"] if x["home"] == T["id"] else x["hs"] for x in tg)
+    T["shotsRec"] = round(sum(x["shotsRec"] for x in hg_) / len(hg_), 3) if hg_ else None
+    T["oniceRec"] = round(sum(x["oniceRec"] for x in hg_) / len(hg_), 3) if hg_ else None
+    T["boxGp"] = len(tg)
+
+# ---------- skaters ----------
+def col(c, *names):
+    for n in names:
+        if n in c: return c[n]
+    return None
+
+season = {}
+for r in RAW["skaters"]["rows"]:
+    c, pid = r["cells"], r.get("player_id")
+    if not pid: continue
+    x = season.setdefault(pid, defaultdict(int))
+    for k, names in dict(gp=("GP",), g=("G",), a=("A",), ppg=("PPG",), ppa=("PPA",), shg=("SHG",), sha=("SHA",), gwg=("GWG",), pim=("PIM",), pm=("+/-",), s=("SH", "S", "Shots")).items():
+        x[k] += num(col(c, *names))
+    x["name"] = col(c, "Name") or ""; x["pos"] = col(c, "Pos") or ""
+    lg = [by_logo[l]["id"] for l in r.get("logos", []) if l in by_logo]
+    if lg: x["team"] = lg[-1]
+    x["no"] = num(col(c, "#"), None)
+
+# per-game box totals (for shots coverage and game logs)
+bt = defaultdict(lambda: dict(gp=0, s=0, sgp=0, pmgp=0, pm=0))
+gmeta = {x["id"]: x for x in games}
+for b in box_rows:
+    gm = gmeta[b[0]]; z = bt[b[1]]; z["gp"] += 1
+    if gm["shotsRec"]: z["s"] += b[4]; z["sgp"] += 1
+    if gm["oniceRec"]: z["pm"] += b[14]; z["pmgp"] += 1
+
+players = []
+for pid, x in season.items():
+    b = bio.get(pid, {})
+    pos = b.get("pos") or ("D" if x["pos"].upper().startswith("D") else "F")
+    if pos == "G": continue
+    team = b.get("team") or x.get("team")
+    if not team: continue
+    gp = x["gp"]
+    age = None
+    if b.get("dob"):
+        try:
+            d0 = dt.date.fromisoformat(b["dob"]); dd = dt.date.fromisoformat(data_date)
+            age = dd.year - d0.year - ((dd.month, dd.day) < (d0.month, d0.day))
+        except Exception: pass
+    z = bt.get(pid, {})
+    players.append(dict(id=pid, name=b.get("name") or title(x["name"]), no=b.get("no") if b.get("no") is not None else x.get("no"), pos=pos, role=pos, team=team,
+        age=age, dob=b.get("dob", ""), ht=b.get("ht", ""), wt=b.get("wt"), home=b.get("home", ""), hand=b.get("hand", ""), commit="",
+        gp=gp, g=x["g"], a=x["a"], pts=x["g"] + x["a"], ppg=x["ppg"], ppa=x["ppa"], shg=x["shg"], sha=x["sha"], gwg=x["gwg"], pim=x["pim"], pm=x["pm"],
+        pmGp=gp, sOff=z.get("s", 0), sOffGp=z.get("sgp", 0),
+        tr=dict(s=x["s"], ms=None, ab=None, bk=None, h=None, tk=None, gv=None, fw=None, fl=None), line=None))
+
+# ---------- ratings (today's stats, NHL-trained) ----------
+el = [p for p in players if p["gp"] >= 8]
+F = {k: np.array([p[k] / p["gp"] for p in el], float) for k in ("g", "a", "ppg", "shg", "pim", "pm")}
+Dm = np.array([1 if p["pos"] == "D" else 0 for p in el])
+feat = np.column_stack([F["g"], F["a"], F["ppg"], F["shg"], F["pim"], F["pm"]])
+Zs = feat.copy()
+for d in (0, 1):
+    m = Dm == d
+    Zs[m] = (feat[m] - feat[m].mean(0)) / (feat[m].std(0, ddof=1) + 1e-9)
+gpmax = max(p["gp"] for p in el)
+X = np.column_stack([Zs, np.array([p["gp"] / gpmax for p in el]), Dm])
+lin = lambda m: X @ np.array(m["coef"]) + m["b"]
+zp = lin(MODEL["pts"]); gpr = np.clip(lin(MODEL["gp"]), .05, 1) * 60; stay = 1 / (1 + np.exp(-lin(MODEL["stay"])))
+pts_now = np.array([p["pts"] / p["gp"] for p in el])
+proj = zp.copy()
+for d in (0, 1):
+    m = Dm == d; proj[m] = zp[m] * pts_now[m].std(ddof=1) + pts_now[m].mean()
+
+def pct(v):
+    out = np.zeros(len(v))
+    for d in (0, 1):
+        m = np.where(Dm == d)[0]; r = v[m].argsort().argsort()
+        # average rank for ties, as a percentile 0-100
+        vals = v[m]; order = {}
+        for i, val in enumerate(vals): order.setdefault(val, []).append(r[i])
+        out[m] = [(np.mean(order[val]) + 1) / len(m) * 100 for val in vals]
+    return out
+
+pp, pg, ps = pct(proj), pct(gpr), pct(stay)
+rating = np.clip(np.round(pct((pp + pg + ps) / 3)), 1, 100)
+for i, p in enumerate(el):
+    p["nahl"] = dict(rating=int(rating[i]), proj=round(float(proj[i]), 2), gp=round(float(gpr[i]), 1), stay=round(float(stay[i]), 3),
+                     pPts=int(round(pp[i])), pGp=int(round(pg[i])), pStay=int(round(ps[i])))
+
+# ---------- goalies ----------
+goalies = []
+for r in RAW["goalies"]["rows"]:
+    c, pid = r["cells"], r.get("player_id")
+    if not pid: continue
+    b = bio.get(pid, {}); lg = [by_logo[l]["id"] for l in r.get("logos", []) if l in by_logo]
+    team = b.get("team") or (lg[-1] if lg else None)
+    if not team: continue
+    gp = num(col(c, "GP")); ga = num(col(c, "GA")); sa = num(col(c, "SA", "Shots")); sv = col(c, "SV%", "SVPCT")
+    svv = num(sv, None); svv = svv / 100 if svv and svv > 1 else svv
+    goalies.append(dict(id=pid, name=b.get("name") or title(col(c, "Name") or ""), no=b.get("no"), team=team, gp=gp, sa=sa, ga=ga,
+                        sv=round(svv, 3) if svv else (round(1 - ga / sa, 3) if sa else None), gaa=num(col(c, "GAA"), None), w=num(col(c, "W")), so=num(col(c, "SO"))))
+
+out = dict(meta=dict(synthetic=False, league="NAHL", season="2026-27", dataDate=data_date, games=len(games), source="nahl.com public stats pages",
+                     scrapedAt=RAW.get("scraped_at"), model=MODEL["trained_on"] + ", today's NAHL stats only"),
+           teams=teams, players=players, goalies=goalies, games=games, box=box_rows)
+json.dump(out, open("data/nahl.json", "w"), separators=(",", ":"))
+print("data/nahl.json:", len(teams), "teams,", len(players), "skaters,", len(el), "rated,", len(goalies), "goalies,", len(games), "games,", len(box_rows), "box rows, through", data_date)

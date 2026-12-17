@@ -125,7 +125,15 @@ async def schedule(page):
 async def game_center(page, g):
     await goto(page, f"{SITE}/game-center?game_id={g['game_id']}&season_id={SEASON}")
     await page.wait_for_selector("table tr td", timeout=60000)
-    await page.wait_for_timeout(1500)
+    # the box score loads in pieces: wait until the shots table and real goalie rows are there
+    try:
+        await page.wait_for_function("""() => { const ts = [...document.querySelectorAll('table')];
+          const sog = ts.some(t => t.rows[0] && t.rows[0].cells[0] && t.rows[0].cells[0].innerText.trim() === 'SOG' && t.rows.length >= 3);
+          const gk = ts.filter(t => t.rows[0] && t.rows[0].cells[1] && t.rows[0].cells[1].innerText.trim() === 'Goalie');
+          return sog && gk.length >= 2 && gk.every(t => t.rows[1] && /^\\d/.test(t.rows[1].cells[0].innerText.trim())); }""", timeout=45000)
+    except Exception:
+        pass
+    await page.wait_for_timeout(500)
     ts = await tables(page, 3)
     status = await page.evaluate("() => { const m = document.body.innerText.match(/\\b(Final(?:\\s*[-/]?\\s*(?:OT|SO|\\d?OT))?)\\b/i); return m ? m[1] : ''; }")
     out = dict(game_id=g["game_id"], status=status, scoring=None, sog=None, skaters=[], goalies=[])
