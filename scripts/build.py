@@ -33,6 +33,15 @@ TEAMS = {
 }
 
 
+DIVS = {"Central": ["Bismarck Bobcats", "Minot Minotauros", "Aberdeen Wings", "Watertown Shamrocks", "Austin Bruins", "St. Cloud Norsemen"],
+    "East": ["Maryland Black Bears", "New Jersey Titans", "Northeast Generals", "Philadelphia Rebels", "Danbury Hat Tricks", "Elmira Aviators", "Johnstown Tomahawks", "New Hampshire Mountain Kings"],
+    "Midwest": ["Anchorage Wolverines", "Minnesota Wilderness", "Janesville Jets", "Fairbanks Ice Dogs", "Minnesota Mallards", "Kenai River Brown Bears", "Wisconsin Windigo", "Springfield Jr. Blues"],
+    "Mountain": ["Grand Junction River Hawks", "Ogden Mustangs", "Pueblo Peppers", "Billings Cattle Punchers", "Idaho Falls Spud Kings"],
+    "South": ["Shreveport Mudbugs", "Lone Star Brahmas", "Odessa Jackalopes", "Corpus Christi IceRays", "New Mexico Ice Wolves", "Houston Bulls", "Oklahoma Warriors", "El Paso Rhinos", "Amarillo Wranglers"]}
+DIV_OF = {n: d for d, ns in DIVS.items() for n in ns}
+TOL = 3   # a side's player shots count as recorded when they add up to the team total within this many
+
+
 def num(x, d=0):
     try: return int(str(x).replace(",", "").strip())
     except Exception:
@@ -41,7 +50,7 @@ def num(x, d=0):
 
 
 def title(name):
-    s = " ".join(w.capitalize() for w in str(name).replace("\n", " ").split())
+    s = " ".join(w.capitalize() for w in re.sub(r"\s*-\s*", "-", str(name).replace("\n", " ")).split())
     s = re.sub(r"\b(Mc|Mac)([a-z])", lambda m: m.group(1) + m.group(2).upper(), s)
     s = re.sub(r"(['\-])([a-z])", lambda m: m.group(1) + m.group(2).upper(), s)
     return s
@@ -59,7 +68,7 @@ def iso(d):
 teams, by_tid, by_logo = [], {}, {}
 for t in RAW["teams"]:
     code, city, nick = TEAMS.get(t["name"], (re.sub(r"[^A-Z]", "", t["name"].upper())[:3], t["name"], ""))
-    T = dict(id=code, city=city, nick=nick, name=t["name"], div=t["div"], tid=t["team_id"], gp=num(t["GP"]), w=num(t["W"]), l=num(t["L"]),
+    T = dict(id=code, city=city, nick=nick, name=t["name"], div=DIV_OF.get(t["name"]) or re.sub(r" Division$", "", t["div"] or ""), tid=t["team_id"], gp=num(t["GP"]), w=num(t["W"]), l=num(t["L"]),
              otl=num(t["OTL"]) + num(t["SOL"]), pts=num(t["PTS"]), gf=num(t["GF"]), ga=num(t["GA"]), pim=num(t["PIM"]), streak=t.get("STK") or "")
     teams.append(T); by_tid[t["team_id"]] = T
     if t.get("logo"): by_logo[t["logo"]] = T
@@ -76,9 +85,14 @@ for r in RAW["rosters"]:
     bio[pid] = b
     if b["no"] is not None: num_map[T["id"]][b["no"]] = pid
 
+name_map = defaultdict(set)   # normalized name -> player ids (rosters and season stats)
+for pid, b in bio.items(): name_map[key(b["name"])].add(pid)
+for r in RAW["skaters"]["rows"]:
+    if r.get("player_id"): name_map[key(r["cells"].get("Name", ""))].add(r["player_id"])
+
 # ---------- schedule and box scores ----------
 boxes = {b["game_id"]: b for b in RAW["boxes"]}
-games, box_rows, data_date = [], [], None
+games, box_rows, data_date, side_rec = [], [], None, {}
 for g in RAW["schedule"]:
     b = boxes.get(g["game_id"])
     H, A = by_tid.get(g["home_id"]), by_tid.get(g["away_id"])
@@ -103,20 +117,24 @@ for g in RAW["schedule"]:
     rec_shots, rec_pm = [], []
     for side, tab in zip(sides, skt):
         hd = tab["head"]; ix = {k: hd.index(k) for k in ("#", "Skater", "Pos", "G", "A", "PIM", "Shots", "+/-") if k in hd}
-        tot_s, any_pm = 0, False
+        tot_s, any_pm, side_rows = 0, False, []
         for r in tab["rows"]:
             if len(r) < len(hd): continue
             jn = num(r[ix["#"]], None); pid = num_map[side["id"]].get(jn)
-            if pid is None:
-                nm = key(r[ix["Skater"]]); pid = next((p for p, x in bio.items() if x["team"] == side["id"] and key(x["name"]) == nm), None)
+            nm = key(r[ix["Skater"]])
+            if pid is not None and key(bio[pid]["name"]) != nm and len(name_map.get(nm, ())) == 1: pid = next(iter(name_map[nm]))
+            if pid is None and len(name_map.get(nm, ())) == 1: pid = next(iter(name_map[nm]))
             s = num(r[ix["Shots"]]) if "Shots" in ix else 0; pm = num(r[ix["+/-"]]) if "+/-" in ix else 0
             tot_s += s; any_pm = any_pm or pm != 0
             if pid is not None:
+                side_rows.append(pid)
                 box_rows.append([g["game_id"], pid, num(r[ix["G"]]), num(r[ix["A"]]), s, None, None, None, None, None, None, None, None, num(r[ix["PIM"]]), pm])
-        rec_shots.append(tot_s == (as_ if side is A else hs)); rec_pm.append(any_pm)
+        ok = tot_s > 0 and abs(tot_s - (as_ if side is A else hs)) <= TOL
+        rec_shots.append(ok); rec_pm.append(any_pm)
+        for pid in side_rows: side_rec[(g["game_id"], pid)] = ok
     games.append(dict(id=g["game_id"], date=date, home=H["id"], away=A["id"], hg=hg, ag=ag, hs=hs, as_=as_, ot=bool(ot and hg != ag), so=bool(shootout),
                       shotsRec=bool(len(rec_shots) == 2 and all(rec_shots)), oniceRec=bool(len(rec_pm) == 2 and all(rec_pm)), att=num(g.get("att")),
-                      shotsRecHome=bool(rec_shots[1]) if len(rec_shots) == 2 else False))
+                      shotsRecHome=bool(rec_shots[1]) if len(rec_shots) == 2 else False, shotsRecAway=bool(rec_shots[0]) if len(rec_shots) == 2 else False))
 games.sort(key=lambda x: (x["date"], x["id"]))
 
 # team shots and data coverage from the box scores
@@ -146,11 +164,11 @@ for r in RAW["skaters"]["rows"]:
     x["no"] = num(col(c, "#"), None)
 
 # per-game box totals (for shots coverage and game logs)
-bt = defaultdict(lambda: dict(gp=0, s=0, sgp=0, pmgp=0, pm=0))
+bt = defaultdict(lambda: dict(gp=0, s=0, sgp=0, g=0, pmgp=0, pm=0))
 gmeta = {x["id"]: x for x in games}
 for b in box_rows:
     gm = gmeta[b[0]]; z = bt[b[1]]; z["gp"] += 1
-    if gm["shotsRec"]: z["s"] += b[4]; z["sgp"] += 1
+    if side_rec.get((b[0], b[1])): z["s"] += b[4]; z["sgp"] += 1; z["g"] += b[2]
     if gm["oniceRec"]: z["pm"] += b[14]; z["pmgp"] += 1
 
 players = []
@@ -171,8 +189,23 @@ for pid, x in season.items():
     players.append(dict(id=pid, name=b.get("name") or title(x["name"]), no=b.get("no") if b.get("no") is not None else x.get("no"), pos=pos, role=pos, team=team,
         age=age, dob=b.get("dob", ""), ht=b.get("ht", ""), wt=b.get("wt"), home=b.get("home", ""), hand=b.get("hand", ""), commit="",
         gp=gp, g=x["g"], a=x["a"], pts=x["g"] + x["a"], ppg=x["ppg"], ppa=x["ppa"], shg=x["shg"], sha=x["sha"], gwg=x["gwg"], pim=x["pim"], pm=x["pm"],
-        pmGp=gp, sOff=z.get("s", 0), sOffGp=z.get("sgp", 0),
+        pmGp=gp, sOff=z.get("s", 0), sOffGp=z.get("sgp", 0), gOff=z.get("g", 0),
         tr=dict(s=x["s"], ms=None, ab=None, bk=None, h=None, tk=None, gv=None, fw=None, fl=None), line=None))
+
+# merge duplicate entries of the same player on the same team (the stats page can list him twice)
+merged = {}
+for p in players:
+    k = (key(p["name"]), p["team"])
+    if k in merged:
+        q = merged[k]
+        for f in ("gp", "g", "a", "pts", "ppg", "ppa", "shg", "sha", "gwg", "pim", "pm", "pmGp", "sOff", "sOffGp", "gOff"): q[f] += p[f]
+        q["tr"]["s"] += p["tr"]["s"]
+        for b in box_rows:
+            if b[1] == p["id"]: b[1] = q["id"]
+        for f in ("age", "dob", "ht", "wt", "home", "hand", "no"):
+            if q.get(f) in (None, "") and p.get(f) not in (None, ""): q[f] = p[f]
+    else: merged[k] = p
+players = list(merged.values())
 
 # ---------- ratings (today's stats, NHL-trained) ----------
 el = [p for p in players if p["gp"] >= 8]

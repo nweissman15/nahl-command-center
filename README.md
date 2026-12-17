@@ -7,7 +7,7 @@ A working prototype of the NAHL Command Center. It has two purposes:
 
 Both run on more stats than the NAHL records today. The site shows which stats are recorded every game, which only at some rinks, and which we're proposing to add (marked ADDED): blocked shots, hits, faceoffs, missed and blocked shot attempts, shots by player at every rink, then takeaways and giveaways.
 
-**All data is synthetic.** The league, teams, players and stats are made up for this demo and are illustrative only.
+**Data:** real NAHL stats, read every morning from the public pages on nahl.com by the GitHub job in `.github/workflows/nahl-data.yml` (`scripts/scrape.py` reads the pages, `scripts/build.py` builds `data/nahl.json` and the ratings). The pages under **Tracking demo** (Stats we're adding, Hidden value, Lines with added stats, Tracker app) use a made-up demo league in `demo.json`, because the added stats (blocks, hits, faceoffs, takeaways) aren't recorded by the NAHL yet.
 
 ## Using it
 
@@ -20,9 +20,11 @@ Both run on more stats than the NAHL records today. The site shows which stats a
 |---|---|
 | `index.html` | Page layout and styles |
 | `app.js` | All pages and logic |
-| `data.json` | The synthetic league (36 teams, 460 games, player box scores, ratings) |
+| `data/nahl.json` | Real NAHL data the site loads (teams, skaters with ratings, goalies, games, box scores) |
+| `data/raw.json` | What the daily job read from nahl.com |
+| `demo.json` | The made-up demo league for the tracking demo pages |
 
-Real NAHL data can replace `data.json` later using the same layout; nothing else needs to change.
+Ratings use `scripts/model.json`, a model trained on NHL player-seasons using only the stats the NAHL records today.
 
 ## Running locally
 

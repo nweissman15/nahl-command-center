@@ -11,6 +11,8 @@ const toast = m => { let box = document.querySelector('.toasts'); if (!box) { bo
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const fmtDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 const SYN = '<span class="tag">SYNTHETIC</span>';
+// "7 goals on 78 shots"; with real data, only games where his shots were recorded count
+const shotTxt = p => `${p.shotG} goals on ${p.shotS} shots${D.meta.synthetic || p.shotGp === p.gp ? '' : ` (in the ${p.shotGp} games his shots were recorded)`}`;
 
 // ============ state ============
 let D, T = {}, PL = {}, GKS = [], G = [], byP = {}, byG = {}, TT = {}, LG = {}, DIVS = [], PCT = {};
@@ -21,8 +23,19 @@ const ui = { players: { q: '', team: '', pos: '', age: '', commit: '', sort: 'fu
   scout: { pos: '', min: 15, unc: true }, myteam: 'HPI', compare: [], lines: {}, studio: { pid: null, tpl: 'points' }, tracker: { gid: null, side: 'home', per: 1, pid: null }, teamsDiv: '' };
 
 // ============ load ============
-fetch('data.json').then(r => r.json()).then(d => { D = d; derive(); route(); connect(); })
-  .catch(() => { $('#view').innerHTML = '<div class="card">Could not load the league data file (data.json).</div>'; });
+// Two data sets: real NAHL data (data.json) for every page, and the made-up demo league (demo.json)
+// only for the pages that compare today's stats with the added stats.
+const DATA = {}; let MODE = null;
+const DEMO_PAGES = new Set(['stats', 'scouting', 'demolines', 'tracker']);
+const ALIAS = { demolines: 'lines' };
+const DEMO = () => MODE === 'demo';
+Promise.all(['data/nahl.json', 'demo.json'].map(f => fetch(f, { cache: 'no-cache' }).then(r => r.json()))).then(([r, d]) => { DATA.real = r; DATA.demo = d; useData('real'); route(); connect(); })
+  .catch(() => { $('#view').innerHTML = '<div class="card">Could not load the league data files.</div>'; });
+function useData(m) {
+  if (MODE === m) return;
+  MODE = m; D = DATA[m]; T = {}; PL = {}; GKS = []; G = []; byP = {}; byG = {}; TT = {}; LG = {}; DIVS = []; PCT = {};
+  derive();
+}
 
 function derive() {
   D.teams.forEach(t => T[t.id] = t);
@@ -34,7 +47,7 @@ function derive() {
   D.box.forEach(b => { if (byP[b[1]]) byP[b[1]].push(b); if (byG[b[0]]) byG[b[0]].push(b); });
   D.teams.forEach(t => {
     const ps = D.players.filter(p => p.team === t.id);
-    const tr = k => sum(ps, p => p.tr[k]);
+    const tr = k => sum(ps, p => p.tr[k] ?? 0);
     const games = G.filter(g => g.home === t.id || g.away === t.id);
     const home = games.filter(g => g.home === t.id), road = games.filter(g => g.away === t.id);
     const avgTot = a => a.length ? sum(a, g => g.hs + g.as_) / a.length : null;
@@ -50,22 +63,25 @@ function derive() {
   // per-game player rates and percentiles within position (8+ GP)
   D.players.forEach(p => {
     const g = Math.max(p.gp, 1), t = p.tr;
-    p.r = { g: p.g / g, a: p.a / g, pts: p.pts / g, pim: p.pim / g, pm: p.pmGp ? p.pm / p.pmGp : null, s: t.s / g, att: (t.s + t.ms + t.ab) / g, bk: t.bk / g, h: t.h / g, tk: t.tk / g, gv: t.gv / g,
-      fo: t.fw + t.fl >= 50 ? t.fw / (t.fw + t.fl) : null };
+    p.r = { g: p.g / g, a: p.a / g, pts: p.pts / g, pim: p.pim / g, pm: p.pmGp ? p.pm / p.pmGp : null, s: D.meta.synthetic ? t.s / g : (p.sOffGp >= 3 ? p.sOff / p.sOffGp : null) };
+    p.shotG = D.meta.synthetic ? p.g : p.gOff; p.shotS = D.meta.synthetic ? t.s : p.sOff; p.shotGp = D.meta.synthetic ? p.gp : p.sOffGp;
+    if (t.bk != null) Object.assign(p.r, { att: (t.s + t.ms + t.ab) / g, bk: t.bk / g, h: t.h / g, tk: t.tk / g, gv: t.gv / g, fo: t.fw + t.fl >= 50 ? t.fw / (t.fw + t.fl) : null });
   });
-  const shp = {}; ['F', 'D'].forEach(pos => { const ps = D.players.filter(p => p.pos === pos); shp[pos] = sum(ps, p => p.g) / Math.max(1, sum(ps, p => p.tr.s)); });
+  const shp = {}; ['F', 'D'].forEach(pos => { const ps = D.players.filter(p => p.pos === pos); shp[pos] = sum(ps, p => p.shotG) / Math.max(1, sum(ps, p => p.shotS)); });
   LG.shp = shp;
-  D.players.forEach(p => { p.xg = p.tr.s * shp[p.pos]; p.gax = p.g - p.xg; p.delta = p.full && p.nahl ? p.full.rating - p.nahl.rating : null; });
+  D.players.forEach(p => { p.xg = p.shotS * shp[p.pos]; p.gax = p.shotG - p.xg; p.delta = p.full && p.nahl ? p.full.rating - p.nahl.rating : null; });
   ['F', 'D'].forEach(pos => {
     const ps = D.players.filter(p => p.pos === pos && p.gp >= 8);
     PCT[pos] = {};
     Object.keys(ps[0].r).forEach(k => { PCT[pos][k] = ps.map(p => p.r[k]).filter(v => v != null).sort((a, b) => a - b); });
   });
+  if (MODE !== 'real') return;
+  if (!T[ui.myteam]) ui.myteam = standings()[0].id;
   try { const s = localStorage.getItem('mcc-team'); if (s && T[s]) ui.myteam = s; } catch (e) {}
   const ms = $('#myteamsel'); if (ms) { ms.innerHTML = D.teams.slice().sort((a, b) => a.name < b.name ? -1 : 1).map(t => `<option value="${t.id}" ${t.id === ui.myteam ? 'selected' : ''}>${esc(t.name)}</option>`).join(''); ms.onchange = () => { ui.myteam = ms.value; try { localStorage.setItem('mcc-team', ms.value); } catch (e) {} ui.lineup.team = ms.value; ui.lineup.out = new Set(); route(); }; }
 }
 const pctile = (p, k) => { const a = PCT[p.pos]?.[k], v = p.r[k]; if (!a || v == null) return null; let lo = 0; while (lo < a.length && a[lo] < v) lo++; return Math.round(100 * lo / a.length); };
-const rating = (p, k = 'full') => p[k]?.rating ?? null;
+const rating = (p, k) => p[k || (MODE === 'demo' ? 'full' : 'nahl')]?.rating ?? null;
 const pname = p => `${esc(p.name)}`;
 const plink = p => `<a href="#player-${p.id}">${esc(p.name)}</a>`;
 const tlink = id => `<a href="#team-${id.toLowerCase()}">${esc(T[id].name)}</a>`;
@@ -111,13 +127,19 @@ function route() {
   if (!D) return;
   const h = (location.hash || '#overview').slice(1);
   cur = h;
-  const base = h.split('-')[0];
+  let base = h.split('-')[0];
+  const arg = h.slice(base.length + 1);
+  if (base === 'player') useData(DATA.real.players.some(p => p.id === +arg) ? 'real' : 'demo');
+  else if (base === 'team') useData(DATA.real.teams.some(t => t.id === arg.toUpperCase()) ? 'real' : 'demo');
+  else useData(DEMO_PAGES.has(base) ? 'demo' : 'real');
+  const pill = $('#datapill'); if (pill) pill.textContent = DEMO() ? '● Demo league · made-up teams and stats' : `● NAHL data through ${fmtDate(D.meta.dataDate)}`;
+  document.body.classList.toggle('demo', DEMO());
   document.querySelectorAll('.side a').forEach(a => a.classList.toggle('on', a.dataset.r === base || a.dataset.r === h || (base === 'team' && a.dataset.r === (h.slice(5).toUpperCase() === ui.myteam ? 'myteam' : 'teams')) || (base === 'player' && a.dataset.r === 'players')));
   if (base === 'myteam') { location.replace('#team-' + ui.myteam.toLowerCase()); return; }
-  const v = VIEWS[base] || VIEWS.overview;
-  $('#view').innerHTML = v(h.slice(base.length + 1));
+  const vb = ALIAS[base] || base, v = VIEWS[vb] || VIEWS.overview;
+  $('#view').innerHTML = (DEMO() ? demoBanner() : '') + v(arg);
   $('#crumb').innerHTML = 'NAHL / <b>' + esc(CRUMB[base] ? CRUMB[base](h.slice(base.length + 1)) : 'Overview') + '</b>';
-  after[base]?.(h.slice(base.length + 1));
+  after[vb]?.(arg);
   $('#side').classList.remove('open');
   const open = Object.values(S.issues).filter(i => i.status !== 'Fixed').length, nb = $('#nbadge'); nb.hidden = !open; nb.textContent = open;
   if (!rerender.silent) window.scrollTo(0, 0);
@@ -142,7 +164,7 @@ const title = (h, lead) => `<h1>${h}</h1><p class="lead">${lead}</p>`;
 const sec = (h, p = '', right = '') => `<div class="sec row sp" style="align-items:flex-end"><div><h2>${h}</h2>${p ? `<p>${p}</p>` : ''}</div>${right ? `<div class="row">${right}</div>` : ''}</div>`;
 const meter = (w, c) => `<div class="meter"><i style="width:${Math.max(1, Math.min(100, w))}%;${c ? 'background:' + c : ''}"></i></div>`;
 const kvs = rows => `<dl class="kv">${rows.filter(Boolean).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
-function ratingCell(p) { const n = rating(p, 'nahl'), f = rating(p); return n == null ? '<span class="muted">–</span>' : `<span class="muted">${n}</span> → <b class="${f - n >= 15 ? 'blue' : ''}">${f}</b>`; }
+function ratingCell(p) { const n = rating(p, 'nahl'), f = rating(p); if (!DEMO()) return n == null ? '<span class="muted">–</span>' : `<b>${n}</b>`; return n == null ? '<span class="muted">–</span>' : `<span class="muted">${n}</span> → <b class="${f - n >= 15 ? 'blue' : ''}">${f}</b>`; }
 function statusOf(p) {
   const out = [];
   if (p.commit) out.push(`<span class="tag t-good">${esc(p.commit)}</span>`);
@@ -163,15 +185,15 @@ VIEWS.division = name => {
   `<div class="card scroll"><table><thead><tr><th>Team</th><th>GP</th><th>Record</th><th>PTS</th><th>GD</th><th>Shot share</th><th>Shots recorded</th></tr></thead><tbody>
   ${st.map((t, i) => `<tr><td><span class="muted">${i + 1}</span>&nbsp; ${tlink(t.id)}</td><td>${t.gp}</td><td>${record(t)}</td><td><b>${t.pts}</b></td><td>${sgn(t.gf - t.ga)}</td><td>${p0(TT[t.id].sfp)}</td><td class="${TT[t.id].homeShotsRec < .6 ? 'org' : ''}">${p0(TT[t.id].homeShotsRec)}</td></tr>`).join('')}</tbody></table></div>
   <div class="grid g2" style="margin-top:18px"><div class="card"><h3>Scoring leaders</h3><table><thead><tr><th>Player</th><th>GP</th><th>G</th><th>A</th><th>PTS</th></tr></thead><tbody>${top.map(p => `<tr><td>${plink(p)} <span class="muted small">${esc(p.team)}</span></td><td>${p.gp}</td><td>${p.g}</td><td>${p.a}</td><td><b>${p.pts}</b></td></tr>`).join('')}</tbody></table></div>
-  <div class="card"><h3 style="margin-bottom:12px">Added-stat leaders, per game</h3>${kvs([lead('Shots on goal', 's', f2), lead('Shot attempts', 'att', f2), lead('Faceoff %', 'fo', pc), lead('Blocked shots', 'bk', f2), lead('Hits', 'h', f2)])}</div></div>`;
+  <div class="card"><h3 style="margin-bottom:12px">${DEMO() ? 'Added-stat leaders, per game' : 'Leaders, per game'}</h3>${kvs(DEMO() ? [lead('Shots on goal', 's', f2), lead('Shot attempts', 'att', f2), lead('Faceoff %', 'fo', pc), lead('Blocked shots', 'bk', f2), lead('Hits', 'h', f2)] : [lead('Goals', 'g', f2), lead('Points', 'pts', f2), lead('Shots on goal', 's', f2), lead('Plus/minus', 'pm', f2)])}</div></div>`;
 };
 
 // ============ TEAMS ============
 VIEWS.teams = () => title('Standings', 'Every team\'s record, shot share and how complete its stats are. Click a team for its full page.') +
   `<div class="row" style="margin-bottom:14px">${['', ...DIVS].map(d => `<button class="btn ${ui.teamsDiv === d ? 'pri' : ''}" data-div="${d}">${d || 'All divisions'}</button>`).join('')}</div>
-  <div class="card scroll"><table><thead><tr><th>Team</th><th>Division</th><th>Record</th><th>PTS</th><th>Goals for/against</th><th>Shot share</th><th>Faceoff %</th><th>Shots recorded</th></tr></thead><tbody>
-  ${standings(ui.teamsDiv).map(t => { const x = TT[t.id]; return `<tr><td>${tlink(t.id)}</td><td><span class="row" style="gap:6px;justify-content:flex-end"><span class="dot" style="background:${DC[t.div]}"></span>${esc(t.div)}</span></td><td>${record(t)}</td><td><b>${t.pts}</b></td><td>${t.gf} / ${t.ga}</td><td>${p0(x.sfp)}</td><td>${pc(x.fo)}</td><td class="${x.homeShotsRec < .6 ? 'org' : ''}">${p0(x.homeShotsRec)}</td></tr>`; }).join('')}</tbody></table></div>
-  <p class="small muted">Faceoff % is an added stat. Shots recorded = share of the team's home games where player shots add up to the official team total.</p>`;
+  <div class="card scroll"><table><thead><tr><th>Team</th><th>Division</th><th>Record</th><th>PTS</th><th>Goals for/against</th><th>Shot share</th>${DEMO() ? '<th>Faceoff %</th>' : '<th>Streak</th>'}<th>Shots recorded</th></tr></thead><tbody>
+  ${standings(ui.teamsDiv).map(t => { const x = TT[t.id]; return `<tr><td>${tlink(t.id)}</td><td><span class="row" style="gap:6px;justify-content:flex-end"><span class="dot" style="background:${DC[t.div]}"></span>${esc(t.div)}</span></td><td>${record(t)}</td><td><b>${t.pts}</b></td><td>${t.gf} / ${t.ga}</td><td>${p0(x.sfp)}</td><td>${DEMO() ? pc(x.fo) : esc(t.streak || '')}</td><td class="${x.homeShotsRec < .6 ? 'org' : ''}">${p0(x.homeShotsRec)}</td></tr>`; }).join('')}</tbody></table></div>
+  <p class="small muted">${DEMO() ? 'Faceoff % is an added stat. ' : ''}Shots recorded = share of the team's home games where player shots add up to the official team total.</p>`;
 after.teams = () => document.querySelectorAll('[data-div]').forEach(b => b.onclick = () => { ui.teamsDiv = b.dataset.div; route(); });
 
 VIEWS.team = id => {
@@ -182,46 +204,48 @@ VIEWS.team = id => {
   const last = x.games.slice(-10);
   const res = g => { const home = g.home === t.id, gf = home ? g.hg : g.ag, ga = home ? g.ag : g.hg, sf = home ? g.hs : g.as_, sa = home ? g.as_ : g.hs; return { r: gf > ga ? 'W' : (g.ot ? 'OTL' : 'L'), s: `${gf}-${ga}`, sh: sf / (sf + sa), opp: home ? g.away : g.home }; };
   const hot = ro.filter(p => p.gax >= 3).sort((a, b) => b.gax - a.gax)[0], cold = ro.filter(p => p.gax <= -3).sort((a, b) => a.gax - b.gax)[0], hid = ro.filter(p => p.delta != null).sort((a, b) => b.delta - a.delta)[0];
-  const cmp = [['Goals for', 'gfpg', f2], ['Goals against', 'gapg', f2, 1], ['Shots on goal', 'sfpg', f1], ['Shots against', 'sapg', f1, 1], ['Power-play goals', 'ppg', f2], ['Faceoff % (added)', 'fo', pc], ['Blocked shots (added)', 'bk', f1], ['Hits (added)', 'h', f1]];
-  const lines = [0, 1, 2, 3].map(l => ro.filter(p => p.pos === 'F' && p.line === l)).filter(a => a.length);
-  const pairs = [0, 1, 2].map(l => ro.filter(p => p.pos === 'D' && p.line === l)).filter(a => a.length);
+  const cmp = [['Goals for', 'gfpg', f2], ['Goals against', 'gapg', f2, 1], ['Shots on goal', 'sfpg', f1], ['Shots against', 'sapg', f1, 1], ['Power-play goals', 'ppg', f2], ...(DEMO() ? [['Faceoff % (added)', 'fo', pc], ['Blocked shots (added)', 'bk', f1], ['Hits (added)', 'h', f1]] : [['Shorthanded goals', 'shg', f2]])];
+  const OL = DEMO() ? null : optimize(t.id, new Set(), 'today', 'balanced');
+  const lines = DEMO() ? [0, 1, 2, 3].map(l => ro.filter(p => p.pos === 'F' && p.line === l)).filter(a => a.length) : OL.lines.map(l => l.filter(Boolean).map(q => q.p));
+  const pairs = DEMO() ? [0, 1, 2].map(l => ro.filter(p => p.pos === 'D' && p.line === l)).filter(a => a.length) : OL.pairs.map(l => l.filter(Boolean).map(q => q.p));
   const gk = GKS.filter(g => g.team === t.id);
   const read = (c, lab, txt) => `<div class="card ent" style="--c:${c}"><span class="tag" style="align-self:flex-start">${lab}</span><div>${txt}</div></div>`;
   return `<div class="row" style="gap:10px;margin-bottom:6px"><span class="dot" style="background:${DC[t.div]}"></span><span class="muted small">${esc(t.div)} division · ${ord(pos)} place</span></div>` +
   title(esc(t.name), `${record(t)} · ${t.pts} points in ${t.gp} games. `) +
-  `<div class="grid g4">${kpi('Points %', x.ptsp.toFixed(3).replace(/^0/, ''), `${ord(rank(t.id, 'ptsp'))} in the league`)}${kpi('Goal differential', sgn(x.gd), `${t.gf} for · ${t.ga} against`, x.gd >= 0 ? 'blue' : 'org')}${kpi('Shot share', p0(x.sfp), `${ord(rank(t.id, 'sfp'))} of ${D.teams.length}`)}${kpi('Faceoff %', pc(x.fo), `added stat · ${ord(rank(t.id, 'fo'))} of ${D.teams.length}`)}</div>
-  ${decisions(t)}${sec('Trends')}<div class="grid g3">${hot ? read('var(--orgbar,#D9661F)', 'Likely to cool off', `${plink(hot)} has ${hot.g} goals on ${hot.tr.s} shots. From those shots you\'d expect about ${Math.round(hot.xg)}.`) : ''}${cold ? read('#1D4E89', 'Due to heat up', `${plink(cold)} has ${cold.g} goals on ${cold.tr.s} shots. From those shots you\'d expect about ${Math.round(cold.xg)}.`) : ''}${hid && hid.delta > 0 ? read('#5E4B8B', 'Hidden value', `${plink(hid)} rates ${rating(hid)} with the added stats, ${rating(hid, 'nahl')} without them.`) : ''}</div>
+  `<div class="grid g4">${kpi('Points %', x.ptsp.toFixed(3).replace(/^0/, ''), `${ord(rank(t.id, 'ptsp'))} in the league`)}${kpi('Goal differential', sgn(x.gd), `${t.gf} for · ${t.ga} against`, x.gd >= 0 ? 'blue' : 'org')}${kpi('Shot share', p0(x.sfp), `${ord(rank(t.id, 'sfp'))} of ${D.teams.length}`)}${DEMO() ? kpi('Faceoff %', pc(x.fo), `added stat · ${ord(rank(t.id, 'fo'))} of ${D.teams.length}`) : kpi('Power-play goals', f2(x.ppg), `per game · ${ord(rank(t.id, 'ppg'))} of ${D.teams.length}`)}</div>
+  ${decisions(t)}${sec('Trends')}<div class="grid g3">${hot ? read('var(--orgbar,#D9661F)', 'Likely to cool off', `${plink(hot)} has ${shotTxt(hot)}. From those shots you\'d expect about ${Math.round(hot.xg)}.`) : ''}${cold ? read('#1D4E89', 'Due to heat up', `${plink(cold)} has ${shotTxt(cold)}. From those shots you\'d expect about ${Math.round(cold.xg)}.`) : ''}${hid && hid.delta > 0 ? read('#5E4B8B', 'Hidden value', `${plink(hid)} rates ${rating(hid)} with the added stats, ${rating(hid, 'nahl')} without them.`) : ''}</div>
   ${sec('Recent form')}<div class="grid g2" style="align-items:start"><div class="card"><h3>Last ${last.length} games</h3><p class="small muted" style="margin:2px 0 16px">Each bar is our share of shots on goal that game. Dashed line = 50%.</p>
   <div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:8px;align-items:end;height:120px;border-bottom:1px solid var(--line);position:relative"><div style="position:absolute;left:0;right:0;bottom:60px;border-top:1px dashed var(--mut);opacity:.5"></div>${last.map(g => { const r = res(g); return `<div title="${esc(r.s)} vs ${esc(r.opp)}" style="height:${Math.round(r.sh * 120)}px;background:${r.sh >= .5 ? 'var(--blue)' : 'var(--line)'};border-radius:5px 5px 0 0"></div>`; }).join('')}</div>
   <div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:8px;text-align:center;font-size:12px;margin-top:8px">${last.map(g => { const r = res(g); return `<div><b class="${r.r === 'W' ? 'blue' : 'org'}">${r.r}</b><br>${r.s}</div>`; }).join('')}</div></div>
   <div class="card scroll"><h3>Per game vs the division and league</h3><table style="margin-top:8px"><thead><tr><th></th><th>${esc(t.city)}</th><th>${esc(t.div)}</th><th>League</th><th>Rank</th></tr></thead><tbody>${cmp.map(([l, k, fm, asc]) => { const r = rank(t.id, k, asc); return `<tr><td>${l}</td><td><b>${fm(x[k])}</b></td><td class="muted">${fm(dv(k))}</td><td class="muted">${fm(sum(D.teams, z => TT[z.id][k]) / D.teams.length)}</td><td class="${r <= 10 ? 'blue' : r >= 27 ? 'org' : ''}">${ord(r)}</td></tr>`; }).join('')}</tbody></table></div></div>
-  ${sec('Roster', 'Ratings are 0–100 against players at the same position. First number uses today\'s stats, second adds the new ones.', `<a class="btn" href="#lines" id="tolineup">Optimize lines</a>`)}
+  ${sec('Roster', DEMO() ? 'Ratings are 0–100 against players at the same position. First number uses today\'s stats, second adds the new ones.' : 'Ratings are 0–100 against players at the same position, from the stats the NAHL keeps today. Players need 8 games.', `<a class="btn" href="#lines" id="tolineup">Optimize lines</a>`)}
   <div class="card scroll"><table class="stack"><thead><tr><th>Player</th><th>Pos</th><th>GP</th><th>G-A-PTS</th><th>Shots/GP</th><th>Rating</th><th class="l">Status</th></tr></thead><tbody>
   ${ro.map(p => `<tr><td>${plink(p)} <span class="muted small">#${p.no}</span></td><td>${p.role}</td><td>${p.gp}</td><td>${p.g}-${p.a}-<b>${p.pts}</b></td><td>${f1(p.r.s)}</td><td>${ratingCell(p)}</td><td class="l">${statusOf(p)}</td></tr>`).join('')}</tbody></table></div>
-  ${sec('Lines, goalies and data')}<div class="grid g3"><div class="card"><h3 style="margin-bottom:10px">Lines and pairs</h3>${kvs([...lines.map((a, i) => [`Line ${i + 1}`, a.map(p => esc(p.name.split(' ')[1])).join(' · ')]), ...pairs.map((a, i) => [`Pair ${i + 1}`, a.map(p => esc(p.name.split(' ')[1])).join(' · ')])])}</div>
+  ${sec('Lines, goalies and data')}<div class="grid g3"><div class="card"><h3 style="margin-bottom:10px">${DEMO() ? 'Lines and pairs' : 'Suggested lines'}</h3>${DEMO() ? '' : '<p class="small muted" style="margin:0 0 8px">The NAHL doesn\'t publish line combinations, so these come from the Lineup Optimizer.</p>'}${kvs([...lines.map((a, i) => [`Line ${i + 1}`, a.map(p => esc(p.name.split(' ').slice(1).join(' ') || p.name)).join(' · ')]), ...pairs.map((a, i) => [`Pair ${i + 1}`, a.map(p => esc(p.name.split(' ').slice(1).join(' ') || p.name)).join(' · ')])])}</div>
   <div class="card"><h3 style="margin-bottom:10px">Goalies</h3>${kvs(gk.map(g => [`#${g.no} ${esc(g.name.split(' ')[1])}`, `${g.gp} GP · ${g.sv == null ? '–' : g.sv.toFixed(3).replace(/^0/, '')} SV% · ${f2(g.gaa)} GAA`]))}</div>
-  <div class="card"><h3 style="margin-bottom:10px">Data at this rink</h3>${kvs([['Player shots', p0(x.homeShotsRec) + ' of home games'], ['On-ice players', p0(x.homeOnice) + ' of home games'], ['Tracker accuracy', pc(t.trackerAcc)], ['Rink bias', f2(x.rinkBias)], ['College commits', ro.filter(p => p.commit).length]])}</div></div>`;
+  <div class="card"><h3 style="margin-bottom:10px">Data at this rink</h3>${kvs([['Player shots', p0(x.homeShotsRec) + ' of home games'], ['On-ice players', p0(x.homeOnice) + ' of home games'], ...(DEMO() ? [['Tracker accuracy', pc(t.trackerAcc)]] : []), ['Shots counted, home vs road', f2(x.rinkBias)], ...(DEMO() ? [['College commits', ro.filter(p => p.commit).length]] : [['Roster', `${ro.length} skaters · ${ro.filter(p => p.age != null && p.age <= 18).length} aged 18 or younger`]])])}</div></div>`;
 };
 after.team = id => { const e = $('#tolineup'); if (e) e.onclick = () => { ui.lineup.team = (id || '').toUpperCase(); ui.lineup.out = new Set(); }; };
 
 VIEWS.player = id => {
   const p = PL[+id]; if (!p) return '<div class="card">Player not found.</div>';
-  const t = T[p.team], n = p.nahl, f = p.full, inList = !!S.shortlist[p.id];
-  const stats = [['Goals', 'g', f2, 0], ['Assists', 'a', f2, 0], ['Points', 'pts', f2, 0], ['Penalty minutes', 'pim', f2, 0], ['Plus/minus', 'pm', f2, 0], ['Shots on goal', 's', f2, 1], ['Shot attempts', 'att', f2, 1], ['Blocked shots', 'bk', f2, 1], ['Hits', 'h', f2, 1], ['Takeaways', 'tk', f2, 1], ['Giveaways (fewer is better)', 'gv', f2, 1], ['Faceoff %', 'fo', pc, 1]];
-  const comps = f ? D.players.filter(q => q.id !== p.id && q.pos === p.pos && q.full).sort((a, b) => Math.abs(a.full.rating - f.rating) + 3 * Math.abs(a.r.pts - p.r.pts) + Math.abs(a.r.bk - p.r.bk) - (Math.abs(b.full.rating - f.rating) + 3 * Math.abs(b.r.pts - p.r.pts) + Math.abs(b.r.bk - p.r.bk))).slice(0, 3) : [];
-  const log = byP[p.id].slice().sort((a, b) => b[0] - a[0]).slice(0, 8), gm = Object.fromEntries(G.map(g => [g.id, g]));
-  const part = (lab, a, b) => `<div style="margin-bottom:16px"><div class="row sp small"><b>${lab}</b><span class="muted">${a == null ? '–' : ord(a)} → <b style="color:var(--ink)">${b == null ? '–' : ord(b)}</b></span></div><div style="margin-top:6px">${meter(a ?? 0, 'var(--line)')}</div><div style="margin-top:4px">${meter(b ?? 0)}</div></div>`;
-  return `<div class="row" style="gap:10px;margin-bottom:6px"><span class="dot" style="background:${DC[t.div]}"></span><span class="muted small">${tlink(p.team)} · #${p.no} · ${p.role === 'D' ? 'Defense' : p.role === 'C' ? 'Center' : 'Wing'} · age ${p.age}</span></div>` +
+  const t = T[p.team], n = p.nahl, f = DEMO() ? p.full : p.nahl, inList = !!S.shortlist[p.id];
+  const stats = [['Goals', 'g', f2, 0], ['Assists', 'a', f2, 0], ['Points', 'pts', f2, 0], ['Penalty minutes', 'pim', f2, 0], ['Plus/minus', 'pm', f2, 0], ['Shots on goal', 's', f2, DEMO() ? 1 : 0], ...(DEMO() ? [['Shot attempts', 'att', f2, 1], ['Blocked shots', 'bk', f2, 1], ['Hits', 'h', f2, 1], ['Takeaways', 'tk', f2, 1], ['Giveaways (fewer is better)', 'gv', f2, 1], ['Faceoff %', 'fo', pc, 1]] : [])];
+  const RK = DEMO() ? 'full' : 'nahl', other = k => DEMO() ? Math.abs(k.r.bk - p.r.bk) : Math.abs(k.r.s - p.r.s);
+  const comps = f ? D.players.filter(q => q.id !== p.id && q.pos === p.pos && q[RK]).sort((a, b) => Math.abs(a[RK].rating - f.rating) + 3 * Math.abs(a.r.pts - p.r.pts) + other(a) - (Math.abs(b[RK].rating - f.rating) + 3 * Math.abs(b.r.pts - p.r.pts) + other(b))).slice(0, 3) : [];
+  const gm = Object.fromEntries(G.map(g => [g.id, g])), log = byP[p.id].filter(b => gm[b[0]]).sort((a, b) => gm[b[0]].date.localeCompare(gm[a[0]].date) || b[0] - a[0]).slice(0, 8);
+  const part = (lab, a, b) => !DEMO() ? `<div style="margin-bottom:16px"><div class="row sp small"><b>${lab}</b><b>${b == null ? '–' : ord(b)}</b></div><div style="margin-top:6px">${meter(b ?? 0)}</div></div>` : `<div style="margin-bottom:16px"><div class="row sp small"><b>${lab}</b><span class="muted">${a == null ? '–' : ord(a)} → <b style="color:var(--ink)">${b == null ? '–' : ord(b)}</b></span></div><div style="margin-top:6px">${meter(a ?? 0, 'var(--line)')}</div><div style="margin-top:4px">${meter(b ?? 0)}</div></div>`;
+  return `<div class="row" style="gap:10px;margin-bottom:6px"><span class="dot" style="background:${DC[t.div]}"></span><span class="muted small">${tlink(p.team)} · #${p.no} · ${({ D: 'Defense', C: 'Center', W: 'Wing', F: 'Forward' })[p.role] || p.role} · age ${p.age}</span></div>` +
   title(esc(p.name), `${p.gp} games · ${p.g} goals, ${p.a} assists, ${p.pts} points. ${statusOf(p)}`) +
-  `<div class="grid g3">${kpi('Rating, today\'s stats', n?.rating ?? '–', 'stats the NAHL records today')}${kpi('Rating, with added stats', f?.rating ?? '–', 'model trained on NHL data', 'blue')}${kpi('Gain from added stats', p.delta == null ? '–' : sgn(p.delta), 'points of rating', p.delta >= 15 ? 'vio' : p.delta <= -15 ? 'org' : '')}</div>
+  `<div class="grid g3">${DEMO() ? kpi('Rating, today\'s stats', n?.rating ?? '–', 'stats the NAHL records today') + kpi('Rating, with added stats', f?.rating ?? '–', 'model trained on NHL data', 'blue') + kpi('Gain from added stats', p.delta == null ? '–' : sgn(p.delta), 'points of rating', p.delta >= 15 ? 'vio' : p.delta <= -15 ? 'org' : '') : kpi('Rating', n?.rating ?? '–', '0–100 against players at his position', 'blue') + kpi('Points per game', f2(p.r.pts), `${p.pts} in ${p.gp} games`) + kpi('Shots per game', f1(p.r.s), p.shotGp ? `${p.shotS} shots in the ${p.shotGp} games his shots were recorded` : 'shots not recorded in his games')}</div>
   <div class="row" style="margin:16px 0 0"><button class="btn ${inList ? '' : 'pri'}" id="slbtn">${inList ? 'On shortlist · remove' : 'Add to scouting shortlist'}</button><button class="btn" id="pdl">Export scout profile</button></div>
-  ${f ? `${sec('How the rating is built')}<div class="grid g2"><div class="card"><p class="small muted" style="margin:0 0 14px">Where he ranks among ${p.pos === 'D' ? 'defensemen' : 'forwards'} on each part of next season\'s projection. Gray uses today\'s stats, blue adds the new ones.</p>
+  ${f ? `${sec('How the rating is built')}<div class="grid g2"><div class="card"><p class="small muted" style="margin:0 0 14px">Where he ranks among ${p.pos === 'D' ? 'defensemen' : 'forwards'} on each part of next season\'s projection. ${DEMO() ? 'Gray uses today\'s stats, blue adds the new ones.' : 'Uses the stats the NAHL records today.'}</p>
   ${part('Projected scoring', n.pPts, f.pPts)}${part('Projected games played', n.pGp, f.pGp)}${part('Chance of staying in the league', n.pStay, f.pStay)}</div>
-  <div class="card"><h3 style="margin-bottom:12px">Next-season projection</h3>${kvs([['Points per game', `<b>${f2(Math.max(0, f.proj * .82))}–${f2(f.proj * 1.18)}</b> <span class="muted">(today\'s stats only: ${f2(n.proj)})</span>`], ['Games played', `<b>${Math.max(0, Math.round(f.gp - 7))}–${Math.min(60, Math.round(f.gp + 7))}</b> of 60`], ['Stay-in-league', `${ord(f.pStay)} percentile at his position`], ['Shooting read', `${p.g} goals on ${p.tr.s} shots; you\'d expect about ${f1(p.xg)} from his shots. ${p.gax >= 3 ? '<b class="org">Running hot.</b>' : p.gax <= -3 ? '<b class="blue">Due to heat up.</b>' : 'About right.'}`], ['Comparable', comps.map(q => `<a href="#player-${q.id}">${esc(q.name)}</a> (${q.full.rating})`).join(', ')]])}</div></div>` : '<div class="card" style="margin-top:18px">Players need 8 games to get a rating.</div>'}
-  ${sec('Per game, with position percentile', 'Gray bars are stats the NAHL keeps today. Blue bars are the added stats.')}
+  <div class="card"><h3 style="margin-bottom:12px">Next-season projection</h3>${kvs([['Points per game', `<b>${f2(Math.max(0, f.proj * .82))}–${f2(f.proj * 1.18)}</b>${DEMO() ? ` <span class="muted">(today\'s stats only: ${f2(n.proj)})</span>` : ''}`], ['Games played', `<b>${Math.max(0, Math.round(f.gp - 7))}–${Math.min(60, Math.round(f.gp + 7))}</b> of 60`], ['Stay-in-league', `${ord(f.pStay)} percentile at his position`], ['Shooting read', `${shotTxt(p)}; you\'d expect about ${f1(p.xg)} from his shots. ${p.gax >= 3 ? '<b class="org">Running hot.</b>' : p.gax <= -3 ? '<b class="blue">Due to heat up.</b>' : 'About right.'}`], ['Comparable', comps.map(q => `<a href="#player-${q.id}">${esc(q.name)}</a> (${rating(q)})`).join(', ')]])}</div></div>` : '<div class="card" style="margin-top:18px">Players need 8 games to get a rating.</div>'}
+  ${sec('Per game, with position percentile', DEMO() ? 'Gray bars are stats the NAHL keeps today. Blue bars are the added stats.' : `Percentile among ${p.pos === 'D' ? 'defensemen' : 'forwards'} with 8+ games. Shots count only games where his shots were recorded.`)}
   <div class="card"><div class="grid g2" style="gap:12px 36px">${stats.map(([l, k, fm, tr]) => { let pp = pctile(p, k); if (k === 'gv' && pp != null) pp = 100 - pp; return `<div style="display:grid;grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr) 42px;gap:12px;align-items:center" class="small"><span>${l}</span><b style="text-align:right">${p.r[k] == null ? '–' : fm(p.r[k])}</b>${meter(pp ?? 0, tr ? '' : 'var(--mut)')}<span class="muted" style="text-align:right">${pp == null ? '–' : ord(pp)}</span></div>`; }).join('')}</div></div>
-  ${sec('Recent games')}<div class="card scroll"><table><thead><tr><th>Date</th><th class="l">Opponent</th><th>G</th><th>A</th><th>Shots</th><th>Blocks</th><th>Hits</th><th>+/-</th></tr></thead><tbody>
-  ${log.map(b => { const g = gm[b[0]], home = g.home === p.team; return `<tr><td>${fmtDate(g.date)}</td><td class="l">${home ? 'vs' : '@'} ${esc(T[home ? g.away : g.home].city)}</td><td>${b[2]}</td><td>${b[3]}</td><td>${b[4]}</td><td>${b[7]}</td><td>${b[8]}</td><td>${g.oniceRec ? sgn(b[14]) : '<span class="muted">n/r</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  ${sec('Recent games')}<div class="card scroll"><table><thead><tr><th>Date</th><th class="l">Opponent</th><th>G</th><th>A</th><th>Shots</th>${DEMO() ? '<th>Blocks</th><th>Hits</th>' : '<th>PIM</th>'}<th>+/-</th></tr></thead><tbody>
+  ${log.map(b => { const g = gm[b[0]], home = g.home === p.team; return `<tr><td>${fmtDate(g.date)}</td><td class="l">${home ? 'vs' : '@'} ${esc(T[home ? g.away : g.home].city)}</td><td>${b[2]}</td><td>${b[3]}</td><td>${g.shotsRec ? b[4] : '<span class="muted">n/r</span>'}</td>${DEMO() ? `<td>${b[7]}</td><td>${b[8]}</td>` : `<td>${b[13]}</td>`}<td>${g.oniceRec ? sgn(b[14]) : '<span class="muted">n/r</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
 };
 after.player = id => {
   const p = PL[+id]; if (!p) return;
@@ -231,25 +255,25 @@ after.player = id => {
 function profileHTML(p) {
   const t = T[p.team];
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(p.name)} scout profile</title><style>body{font:15px/1.5 system-ui;max-width:720px;margin:40px auto;color:#14171C}td{padding:4px 10px;border-bottom:1px solid #ddd}</style></head><body>
-  <p style="color:#888">NAHL Command Center · synthetic demo data · ${esc(D.meta.dataDate)}</p><h1>${esc(p.name)}</h1><p>#${p.no} · ${esc(p.role)} · ${esc(t.name)} · age ${p.age}${p.commit ? ' · ' + esc(p.commit) : ''}</p>
-  <h2>Rating</h2><p>Today's NAHL stats: <b>${p.nahl?.rating ?? '–'}</b> · With added stats: <b>${p.full?.rating ?? '–'}</b> (0–100 within position, NHL-trained model)</p>
-  <h2>Season</h2><table>${[['GP', p.gp], ['Goals', p.g], ['Assists', p.a], ['Points', p.pts], ['Shots/GP (added)', f2(p.r.s)], ['Shot attempts/GP', f2(p.r.att)], ['Blocks/GP', f2(p.r.bk)], ['Hits/GP', f2(p.r.h)], ['Takeaways/GP', f2(p.r.tk)], ['Giveaways/GP', f2(p.r.gv)], ['Faceoff %', p.r.fo == null ? '–' : pc(p.r.fo)]].map(([a, b]) => `<tr><td>${a}</td><td><b>${b}</b></td></tr>`).join('')}</table>
-  ${p.full ? `<h2>Projection</h2><p>Next-season points per game ${f2(p.full.proj * .82)}–${f2(p.full.proj * 1.18)}; projected games ${Math.round(p.full.gp)} of 60.</p>` : ''}</body></html>`;
+  <p style="color:#888">NAHL Command Center · ${DEMO() ? 'synthetic demo data' : 'NAHL data from nahl.com'} · through ${esc(D.meta.dataDate)}</p><h1>${esc(p.name)}</h1><p>#${p.no} · ${esc(p.role)} · ${esc(t.name)} · age ${p.age}${p.commit ? ' · ' + esc(p.commit) : ''}</p>
+  <h2>Rating</h2><p>${DEMO() ? `Today's NAHL stats: <b>${p.nahl?.rating ?? '–'}</b> · With added stats: <b>${p.full?.rating ?? '–'}</b>` : `<b>${p.nahl?.rating ?? '–'}</b>`} (0–100 within position, NHL-trained model)</p>${p.dob ? `<p>Born ${esc(p.dob)} · ${esc(p.ht || '')}${p.wt ? ', ' + p.wt + ' lb' : ''} · ${esc(p.home || '')}</p>` : ''}
+  <h2>Season</h2><table>${[['GP', p.gp], ['Goals', p.g], ['Assists', p.a], ['Points', p.pts], ['Shots/GP', f2(p.r.s)], ['Penalty minutes', p.pim], ['Plus/minus', sgn(p.pm)], ...(DEMO() ? [['Shot attempts/GP', f2(p.r.att)], ['Blocks/GP', f2(p.r.bk)], ['Hits/GP', f2(p.r.h)], ['Takeaways/GP', f2(p.r.tk)], ['Giveaways/GP', f2(p.r.gv)], ['Faceoff %', p.r.fo == null ? '–' : pc(p.r.fo)]] : [])].map(([a, b]) => `<tr><td>${a}</td><td><b>${b}</b></td></tr>`).join('')}</table>
+  ${(DEMO() ? p.full : p.nahl) ? `<h2>Projection</h2><p>Next-season points per game ${f2((DEMO() ? p.full : p.nahl).proj * .82)}–${f2((DEMO() ? p.full : p.nahl).proj * 1.18)}; projected games ${Math.round((DEMO() ? p.full : p.nahl).gp)} of 60.</p>` : ''}</body></html>`;
 }
 
 // ============ DATA QUALITY ============
 const OWNERS = ['Hockey operations', 'League statistician', 'Team scorer', 'Tracker coordinator', 'Communications'];
 VIEWS.quality = () => {
   const rows = D.teams.map(t => ({ t, x: TT[t.id] })).sort((a, b) => a.x.homeShotsRec - b.x.homeShotsRec);
-  const flag = r => { const f = []; if (r.x.homeShotsRec < .9) f.push(['Player shots missing', 't-org']); if (r.x.homeOnice < .9) f.push(['On-ice players missing', 't-org']); if (r.t.trackerAcc < .95) f.push(['Tracker below 95%', 't-vio']); if (r.x.rinkBias && Math.abs(r.x.rinkBias - 1) > .08) f.push(['Rink bias', 't-blue']); return f; };
+  const flag = r => { const f = []; if (r.x.homeShotsRec < .9) f.push(['Player shots missing', 't-org']); if (r.x.homeOnice < .9) f.push(['On-ice players missing', 't-org']); if (r.t.trackerAcc != null && r.t.trackerAcc < .95) f.push(['Tracker below 95%', 't-vio']); if (r.x.rinkBias && Math.abs(r.x.rinkBias - 1) > .12) f.push(['Rink bias', 't-blue']); return f; };
   const issues = Object.entries(S.issues).sort((a, b) => (a[1].status === 'Fixed') - (b[1].status === 'Fixed') || (b[1].created || '').localeCompare(a[1].created || ''));
   const flagged = rows.filter(r => flag(r).length);
   return title('Data quality', 'Is a bad number the player, or the scorekeeping? Rinks with missing or unreliable stats are flagged below. Open an issue and assign it to someone.') +
-  `<div class="grid g4">${kpi('Player shots complete', p0(sum(G, g => g.shotsRec) / G.length), 'of games · target 95%', 'org')}${kpi('On-ice players recorded', p0(sum(G, g => g.oniceRec) / G.length), 'of games')}${kpi('Tracker accuracy', pc(sum(D.teams, t => t.trackerAcc) / D.teams.length), 'weekly video audits')}${kpi('Rinks flagged', flagged.length, `of ${D.teams.length}`)}</div>
+  `<div class="grid g4">${kpi('Player shots complete', p0(sum(G, g => g.shotsRec) / G.length), 'of games · target 95%', 'org')}${kpi('On-ice players recorded', p0(sum(G, g => g.oniceRec) / G.length), 'of games')}${DEMO() ? kpi('Tracker accuracy', pc(sum(D.teams, t => t.trackerAcc) / D.teams.length), 'weekly video audits') : kpi('Games checked', G.length, 'box scores read from nahl.com')}${kpi('Rinks flagged', flagged.length, `of ${D.teams.length}`)}</div>
   ${sec('Issues', storeNote())}<div class="card scroll">${issues.length ? `<table><thead><tr><th>Rink</th><th class="l">Problem</th><th class="l">Owner</th><th class="l">Status</th><th>Opened</th><th></th></tr></thead><tbody>${issues.map(([k, v]) => `<tr><td>${esc(T[v.team]?.name || v.team)}</td><td class="l">${esc(v.kind)}</td><td class="l"><select data-own="${esc(k)}" aria-label="Owner">${OWNERS.map(o => `<option ${v.owner === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td><td class="l"><select data-st="${esc(k)}" aria-label="Status">${['Open', 'In progress', 'Fixed'].map(o => `<option ${v.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td><td>${esc(v.created || '')}</td><td><button class="btn" data-idel="${esc(k)}">Delete</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted" style="margin:0">No issues yet. Open one from a flagged rink below.</p>'}</div>
   ${sec('Flagged rinks', 'Rink bias compares what gets counted at a team\'s home rink with its road games. 1.00 means it counts like everywhere else.')}
   <div class="grid g2">${flagged.map(r => `<div class="card ent" style="--c:${DC[r.t.div]}"><div class="row sp"><h3>${tlink(r.t.id)}</h3><div class="chips">${flag(r).map(([a, c]) => `<span class="tag ${c}">${a}</span>`).join('')}</div></div>
-  ${kvs([['Player shots', `${p0(r.x.homeShotsRec)} of ${r.x.homeN} home games`], ['On-ice players', p0(r.x.homeOnice)], ['Tracker accuracy', pc(r.t.trackerAcc)], ['Rink bias', f2(r.x.rinkBias)]])}
+  ${kvs([['Player shots', `${p0(r.x.homeShotsRec)} of ${r.x.homeN} home games`], ['On-ice players', p0(r.x.homeOnice)], ...(r.t.trackerAcc != null ? [['Tracker accuracy', pc(r.t.trackerAcc)]] : []), ['Rink bias', f2(r.x.rinkBias)]])}
   <div class="acts"><button class="btn pri" data-open="${r.t.id}" data-kind="${esc(flag(r)[0][0])}">Open issue</button></div></div>`).join('')}</div>`;
 };
 after.quality = () => {
@@ -260,7 +284,7 @@ after.quality = () => {
 };
 
 // ============ MARKETING STUDIO ============
-const TPL = { points: ['POINTS LEADER', p => p.pts, 'points', p => `${p.g} G · ${p.a} A`], goals: ['GOAL SCORER', p => p.g, 'goals', p => `${p.tr.s} shots`], hits: ['HIT LEADER', p => f1(p.r.h), 'hits per game', () => 'Added stat'], blocks: ['SHOT BLOCKER', p => f1(p.r.bk), 'blocks per game', () => 'Added stat'], faceoffs: ['FACEOFF KING', p => pc(p.r.fo), 'faceoffs won', p => `${p.tr.fw + p.tr.fl} draws`] };
+const TPL = { points: ['POINTS LEADER', p => p.pts, 'points', p => `${p.g} G · ${p.a} A`], goals: ['GOAL SCORER', p => p.g, 'goals', p => DEMO() ? `${p.tr.s} shots` : `${p.pts} points`], hits: ['HIT LEADER', p => f1(p.r.h), 'hits per game', () => 'Added stat'], blocks: ['SHOT BLOCKER', p => f1(p.r.bk), 'blocks per game', () => 'Added stat'], faceoffs: ['FACEOFF KING', p => pc(p.r.fo), 'faceoffs won', p => `${p.tr.fw + p.tr.fl} draws`] };
 function weekBox() { const [y, m, d] = D.meta.dataDate.split('-').map(Number); const d0 = new Date(y, m - 1, d - 6); const s0 = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}-${String(d0.getDate()).padStart(2, '0')}`; const gids = new Set(G.filter(g => g.date >= s0).map(g => g.id)); const w = {}; D.box.forEach(b => { if (gids.has(b[0])) { const x = w[b[1]] ||= { g: 0, a: 0, gp: 0 }; x.g += b[2]; x.a += b[3]; x.gp++; } }); return { w, n: gids.size, s0 }; }
 function notes() {
   const top = D.players.slice().sort((a, b) => b.pts - a.pts || b.g - a.g), g1 = D.players.slice().sort((a, b) => b.g - a.g)[0], best = standings()[0], { w } = weekBox();
@@ -270,15 +294,16 @@ function notes() {
   return [`${top[0].name} (${T[top[0].team].name}) leads the league with ${top[0].pts} points in ${top[0].gp} games.`, g1.id !== top[0].id ? `${g1.name} (${T[g1.team].name}) leads in goals with ${g1.g}.` : '',
     wk ? `Player of the week: ${PL[wk[0]].name} (${T[PL[wk[0]].team].name}) had ${wk[1].g} goals and ${wk[1].a} assists in ${wk[1].gp} games.` : '', `${best.name} (${record(best)}) has the most points in the league, ${best.pts}.`,
     streak.n >= 3 ? `${streak.t.name} have won ${streak.n} straight.` : '', gk ? `${gk.name} (${T[gk.team].name}) leads goalies with 8+ games at a ${gk.sv.toFixed(3).replace(/^0/, '')} save percentage.` : '',
-    fo ? `Added stat: ${fo.name} has won ${pc(fo.r.fo)} of his faceoffs, best in the league (150+ draws).` : ''].filter(Boolean);
+    fo && DEMO() ? `Added stat: ${fo.name} has won ${pc(fo.r.fo)} of his faceoffs, best in the league (150+ draws).` : ''].filter(Boolean);
 }
 VIEWS.studio = () => {
   const u = ui.studio, top = D.players.slice().sort((a, b) => b.pts - a.pts); if (!u.pid || !PL[u.pid]) u.pid = top[0].id;
   const { w, n, s0 } = weekBox(), wk = Object.entries(w).map(([k, v]) => ({ p: PL[k], ...v })).filter(x => x.p).sort((a, b) => (b.g + b.a) - (a.g + a.a) || b.g - a.g).slice(0, 5), sp = S.settings.sponsors || {};
-  const cats = [['hits', 'Hits', 'Hit of the Week'], ['blocks', 'Blocked shots', 'Shot Blocker'], ['faceoffs', 'Faceoff %', 'Faceoff King'], ['points', 'Points', 'Top Scorer']];
+  const cats = DEMO() ? [['hits', 'Hits', 'Hit of the Week'], ['blocks', 'Blocked shots', 'Shot Blocker'], ['faceoffs', 'Faceoff %', 'Faceoff King'], ['points', 'Points', 'Top Scorer']] : [['points', 'Points', 'Top Scorer'], ['goals', 'Goals', 'Goal of the Week']];
+  if (!DEMO() && !['points', 'goals'].includes(u.tpl)) u.tpl = 'points';
   return title('League marketing', `Content for ${fmtDate(s0)}–${fmtDate(D.meta.dataDate)} (${n} games). Graphics include the stat definition and the date. Nothing here gets posted automatically.`) +
   `<div class="grid g2" style="align-items:start"><div class="card"><h3>Player card</h3><div class="row" style="margin:12px 0"><select id="cpid" aria-label="Player" style="flex:1">${top.slice(0, 80).map(p => `<option value="${p.id}" ${u.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.team)} · ${p.pts} pts</option>`).join('')}</select>
-  <select id="ctpl" aria-label="Template">${Object.entries(TPL).map(([k, v]) => `<option value="${k}" ${u.tpl === k ? 'selected' : ''}>${v[0][0] + v[0].slice(1).toLowerCase()}</option>`).join('')}</select></div>
+  <select id="ctpl" aria-label="Template">${Object.entries(TPL).filter(([k]) => DEMO() || ['points', 'goals'].includes(k)).map(([k, v]) => `<option value="${k}" ${u.tpl === k ? 'selected' : ''}>${v[0][0] + v[0].slice(1).toLowerCase()}</option>`).join('')}</select></div>
   <canvas id="card" class="cardprev" width="1080" height="1350" aria-label="Player card preview"></canvas><div class="acts" style="margin-top:12px"><button class="btn pri" id="cdl">Download PNG</button></div></div>
   <div style="display:flex;flex-direction:column;gap:18px"><div class="card"><h3>Player of the week</h3><table style="margin-top:6px"><thead><tr><th>Player</th><th>GP</th><th>G</th><th>A</th><th>PTS</th></tr></thead><tbody>${wk.map(x => `<tr><td>${plink(x.p)} <span class="muted small">${esc(x.p.team)}</span></td><td>${x.gp}</td><td>${x.g}</td><td>${x.a}</td><td><b>${x.g + x.a}</b></td></tr>`).join('')}</tbody></table></div>
   <div class="card"><div class="row sp"><h3>Game notes</h3><button class="btn" id="ncopy">Copy</button></div><ul style="margin:10px 0 0;padding-left:18px;line-height:1.7">${notes().map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>
@@ -294,7 +319,7 @@ after.studio = () => {
     cx.fillStyle = '#C9CED4'; cx.font = '500 48px "Libre Franklin", sans-serif'; cx.fillText(unit + ` in ${p.gp} games`, 84, 650);
     cx.fillStyle = '#FFFFFF'; cx.font = '700 104px "Barlow Condensed", sans-serif'; cx.fillText(p.name.toUpperCase(), 80, 920);
     cx.fillStyle = '#C9CED4'; cx.font = '500 42px "Libre Franklin", sans-serif'; cx.fillText(`#${p.no} · ${t.name} · ${sub(p)}`, 84, 1000);
-    cx.fillStyle = '#8F969E'; cx.font = '400 28px "Libre Franklin", sans-serif'; cx.fillText(`Synthetic demo data · through ${D.meta.dataDate}`, 80, 1190);
+    cx.fillStyle = '#8F969E'; cx.font = '400 28px "Libre Franklin", sans-serif'; cx.fillText(DEMO() ? `Synthetic demo data · through ${D.meta.dataDate}` : `Source: nahl.com · through ${fmtDate(D.meta.dataDate)}`, 80, 1190);
     cx.fillText(u.tpl === 'hits' ? 'Hit: deliberate body contact that separates an opponent from the puck.' : u.tpl === 'blocks' ? 'Blocked shot: the defender who stops an opponent’s shot attempt.' : u.tpl === 'faceoffs' ? 'Faceoff % = faceoffs won ÷ faceoffs taken.' : 'Points = goals + assists, official scoring.', 80, 1240);
   };
   document.fonts?.ready.then(draw); draw();
@@ -358,7 +383,7 @@ VIEWS.metrics = () => title('Metric dictionary', 'What each number means and how
 const PHASES = [['proof', 'Proof and pitch', 'Data pipeline, tests and rating built; brief shared', 'League agrees to a pilot'], ['pilot', 'Division pilot', 'Tracker app in one division; tests rerun on NAHL data; first dashboards', 'Tracker accuracy and value of the stats proven'], ['league', 'League-wide', 'All 36 teams tracked; lineup engine; marketing layer; scout profiles', 'Rollout targets agreed with the league are met'], ['expand', 'Expand', 'On-ice and line data; then NA3HL and NAPHL', '—']];
 VIEWS.setup = () => {
   const pl = S.settings.pilot || {}, gates = S.settings.gates || {}, div = pl.division || 'Central', tr = pl.trackers || {};
-  const src = [['Synthetic demo league', 'Active', 't-blue', `${D.meta.games} games, ${D.players.length} skaters, ${D.teams.length} teams. Made up for this demo.`], ['Official NAHL game data', 'Not connected', 't-org', 'Needs a licensed GameSheet feed through the league office. Real data can replace the demo data without changing the site.'],
+  const src = [['NAHL stats (nahl.com)', 'Active', 't-blue', `${DATA.real.meta.games} games, ${DATA.real.players.length} skaters, ${DATA.real.teams.length} teams, through ${fmtDate(DATA.real.meta.dataDate)}. Read from the public stats pages every morning.`], ['Demo league', 'Tracking demo only', 't-blue', 'Made-up teams and stats, used only to show what the added stats would change.'], ['Official NAHL data feed', 'Not connected', 't-org', 'A licensed GameSheet feed through the league office would replace reading the public pages.'],
     ['Tracked events (this app)', db ? 'Live' : 'This browser only', db ? 't-blue' : 't-org', 'Tracker entries, lineups, shortlists, issues, feedback and settings.'], ['NHL reference data', 'Loaded', 't-blue', 'Used to train the ratings until there\'s enough NAHL data.'], ['NATV video', 'Not connected', 't-org', 'For audits and clips; access and rights to be agreed.']];
   return title('Rollout plan', 'Where the data comes from, how the pilot is set up, and what each phase needs before moving on.') +
   `${sec('Data sources')}<div class="grid g3">${src.map(([a, b, c, d]) => `<div class="card ent" style="--c:${c === 't-blue' ? '#1D4E89' : '#D9661F'}"><div class="row sp"><h3>${a}</h3><span class="tag ${c}">${b}</span></div><p class="small muted" style="margin:0">${d}</p></div>`).join('')}</div>
@@ -410,13 +435,14 @@ function feedbackPanel() {
 $('#fbopen').onclick = feedbackPanel;
 $('#menu').onclick = () => $('#side').classList.toggle('open');// ============ shared: added-stat marker, crumbs ============
 const ADD = '<span class="add" title="Not recorded by the NAHL today; part of the proposed added stats">added</span>';
-Object.assign(CRUMB, { overview: () => 'Home', lines: () => 'Lineup Optimizer', lineup: () => 'Game day', teams: () => 'Standings', players: () => 'Prospect board',
+Object.assign(CRUMB, { demolines: () => 'Lines with added stats', overview: () => 'Home', lines: () => 'Lineup Optimizer', lineup: () => 'Game day', teams: () => 'Standings', players: () => 'Prospect board',
   scouting: () => 'Hidden value', compare: () => 'Compare players', shortlist: () => 'Shortlist', stats: () => "Stats we're adding", setup: () => 'Rollout plan', studio: () => 'League marketing' });
 const gainTxt = x => (x >= 0 ? '+' : '') + x.toFixed(1);
+const demoBanner = () => `<div class="demobar"><b>Demo league.</b> Teams, players and stats on this page are made up, to show what the stats the NAHL doesn't record would add. <a href="#overview">Back to real NAHL data</a></div>`;
 const avg = a => { const b = a.filter(v => v != null && !isNaN(v)); return b.length ? sum(b) / b.length : null; };
 const seg = (attr, cur, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'pri' : ''}" data-${attr}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
-const last = p => p.name.split(' ').slice(1).join(' ');
-const commitTag = p => p.commit ? `<span class="tag t-good">${esc(p.commit)}</span>` : '<span class="tag">Uncommitted</span>';
+const last = p => { const w = p.name.split(' '); return w.length > 1 ? w.slice(1).join(' ') : p.name; };
+const commitTag = p => !DEMO() ? (p.age != null ? `<span class="tag">Age ${p.age}</span>` : '') : p.commit ? `<span class="tag t-good">${esc(p.commit)}</span>` : '<span class="tag">Uncommitted</span>';
 
 // ============ LINE OPTIMIZER (engine) ============
 // Each player gets position percentiles from the chosen stats. A line's value rewards strong players overall
@@ -504,8 +530,23 @@ function unitHTML(u, i, kind, basis, focus) {
 }
 
 // ============ LINE OPTIMIZER (page) ============
-VIEWS.lines = () => {
+VIEWS.lines = () => DEMO() ? linesDemo() : linesReal();
+function linesReal() {
   const u = ui.lineup; if (!u.team || !T[u.team]) u.team = ui.myteam;
+  const opt = optimize(u.team, u.out, 'today', u.focus);
+  const ro = roster(u.team).sort((a, b) => a.pos === b.pos ? (rating(b) ?? -1) - (rating(a) ?? -1) : a.pos > b.pos ? -1 : 1);
+  const opts = D.teams.slice().sort((a, b) => a.name < b.name ? -1 : 1).map(t => `<option value="${t.id}" ${u.team === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+  return title('Lineup Optimizer', 'Builds four forward lines and three D pairs from the roster, using the stats the NAHL keeps today. Best players go on top, and each line gets a scorer, a playmaker and someone who defends.') +
+  `<div class="card" style="margin-bottom:18px"><div class="row" style="gap:14px 22px"><label class="small muted row" style="gap:8px">Team <select id="lteam">${opts}</select></label>
+  <div class="row" style="gap:8px"><span class="small muted">Focus</span>${seg('focus', u.focus, Object.entries(FOCUSL))}</div><button class="btn pri" id="lsave" style="margin-left:auto">Save these lines</button></div>
+  <details style="margin-top:14px"><summary class="small" style="cursor:pointer">Injured or scratched players (${u.out.size} out)</summary><div class="grid g4" style="gap:4px 16px;margin-top:10px">${ro.map(p => `<label class="row small" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" data-av="${p.id}" ${u.out.has(p.id) ? '' : 'checked'} style="width:16px;height:16px">${esc(p.name)} <span class="muted">${p.role}</span></label>`).join('')}</div></details></div>
+  <div class="grid g2" style="align-items:start"><div class="card"><h3>Suggested lines</h3><p class="small muted" style="margin:2px 0 6px">${esc(FOCUSL[u.focus])} · ${esc(T[u.team].name)}</p>${opt.lines.map((l, i) => unitHTML(l, i, 'F', 'today', u.focus)).join('')}</div>
+  <div class="card"><h3>Suggested D pairs</h3><p class="small muted" style="margin:2px 0 6px">Extras: ${opt.spare.map(q => esc(q.p.name)).join(', ') || 'none'}.</p>${opt.pairs.map((l, i) => unitHTML(l, i, 'D', 'today', u.focus)).join('')}</div></div>
+  <div class="card ent" style="--c:#1D4E89;margin-top:18px"><div class="row sp"><h3>What added stats would change</h3>${ADD}</div><p style="margin:0">Today the optimizer only has goals, assists, penalties, plus/minus and shots, so defensive players look about the same, and the NAHL lists forwards as F with no center or wing. With blocks, hits, faceoffs and takeaways it can pick out shutdown players and the right center for big draws. In the demo league, adding them changes about half of all lineup spots.</p><div class="acts"><a class="btn" href="#demolines">See it in the demo</a><a class="btn" href="#lineup">Take these to game day</a></div></div>
+  <p class="small muted">Strength runs roughly 0–100: the average player rating on the line, plus credit for a scorer, a playmaker and some defense. Top lines count more. The NAHL doesn\'t publish line combinations, so these can\'t be compared with what a coach is running yet.</p>`;
+}
+function linesDemo() {
+  const u = ui.lineup; if (!u.team || !T[u.team]) u.team = 'HPI';
   const opt = optimize(u.team, u.out, u.basis, u.focus), cur = currentLines(u.team, u.out, u.basis);
   const curS = strength(cur.lines, cur.pairs, u.focus);
   const other = optimize(u.team, u.out, u.basis === 'added' ? 'today' : 'added', u.focus);
@@ -515,7 +556,7 @@ VIEWS.lines = () => {
   const moves = roster(u.team).map(p => ({ p, a: slotOf(cur, p.id), b: slotOf(opt, p.id) })).filter(m => m.a !== m.b && (m.a || m.b));
   const ro = roster(u.team).sort((a, b) => a.pos === b.pos ? (rating(b) ?? -1) - (rating(a) ?? -1) : a.pos > b.pos ? -1 : 1);
   const opts = D.teams.slice().sort((a, b) => a.name < b.name ? -1 : 1).map(t => `<option value="${t.id}" ${u.team === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
-  return title('Lineup Optimizer', 'Builds four forward lines and three D pairs from your roster. Best players go on top, and each line gets a shooter, a playmaker and someone who defends. Compare it with what the coach is running now.') +
+  return title('Lines with added stats', 'The Lineup Optimizer on the demo league, where the coach\'s current lines are known and every added stat exists. Flip between today\'s stats and the added stats to see what changes.') +
   `<div class="card" style="margin-bottom:18px"><div class="row" style="gap:14px 22px"><label class="small muted row" style="gap:8px">Team <select id="lteam">${opts}</select></label>
   <div class="row" style="gap:8px"><span class="small muted">Build with</span>${seg('basis', u.basis, [['today', "Today's NAHL stats"], ['added', 'With added stats']])}</div>
   <div class="row" style="gap:8px"><span class="small muted">Focus</span>${seg('focus', u.focus, Object.entries(FOCUSL))}</div></div>
@@ -531,12 +572,12 @@ VIEWS.lines = () => {
   <p class="small muted">Strength runs roughly 0–100. It\'s the average player rating on the line, plus credit for having a shooter, a playmaker and some defense, and with added stats a center who wins draws. Top lines count more. For now, lines are judged on each player\'s own numbers. Seeing how a line actually plays together needs on-ice tracking, which comes in phase 2.</p>`;
 };
 after.lines = () => {
-  const u = ui.lineup;
+  const u = ui.lineup, B = DEMO() ? u.basis : 'today';
   $('#lteam').onchange = e => { u.team = e.target.value; u.out = new Set(); route(); };
   document.querySelectorAll('[data-basis]').forEach(b => b.onclick = () => { u.basis = b.dataset.basis; rerender(); });
   document.querySelectorAll('[data-focus]').forEach(b => b.onclick = () => { u.focus = b.dataset.focus; rerender(); });
   document.querySelectorAll('[data-av]').forEach(c => c.onchange = () => { const id = +c.dataset.av; c.checked ? u.out.delete(id) : u.out.add(id); rerender(); setTimeout(() => { const d = document.querySelector('details'); if (d) d.open = true; }, 0); });
-  $('#lsave').onclick = async () => { const o = optimize(u.team, u.out, u.basis, u.focus); await save('lineups', u.team + '-' + Date.now(), { team: u.team, opp: u.opp || '', focus: u.focus, basis: u.basis, out: [...u.out], lines: o.lines.map(l => l.filter(Boolean).map(q => q.p.id)), pairs: o.pairs.map(l => l.filter(Boolean).map(q => q.p.id)), saved: new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }); toast('Lines saved. ' + storeNote()); };
+  $('#lsave').onclick = async () => { const o = optimize(u.team, u.out, B, u.focus); await save('lineups', u.team + '-' + Date.now(), { team: u.team, opp: u.opp || '', focus: u.focus, basis: B, out: [...u.out], lines: o.lines.map(l => l.filter(Boolean).map(q => q.p.id)), pairs: o.pairs.map(l => l.filter(Boolean).map(q => q.p.id)), saved: new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }); toast('Lines saved. ' + storeNote()); };
 };
 
 // ============ GAME DAY ============
@@ -546,7 +587,7 @@ function planFor(opp) { const x = TT[opp]; if (x.gfpg - LG.gfpg >= .3) return ['
 VIEWS.lineup = () => {
   const u = ui.lineup; if (!u.team || !T[u.team]) u.team = ui.myteam; if (!u.opp || u.opp === u.team || !T[u.opp]) u.opp = D.teams.find(t => t.id !== u.team && t.div === T[u.team].div).id;
   const [sug, why] = planFor(u.opp), focus = u.gfocus || sug;
-  const L = optimize(u.team, u.out, 'added', focus), O = optimize(u.opp, new Set(), 'added', 'balanced');
+  const L = optimize(u.team, u.out, 'today', focus), O = optimize(u.opp, new Set(), 'today', 'balanced');
   const o = T[u.opp], ox = TT[u.opp], oro = roster(u.opp), threats = oro.slice().sort((a, b) => b.pts - a.pts).slice(0, 4);
   const ourC = roster(u.team).filter(p => p.role === 'C' && p.r.fo != null && !u.out.has(p.id)).sort((a, b) => b.r.fo - a.r.fo), theirC = oro.filter(p => p.role === 'C' && p.r.fo != null).sort((a, b) => b.r.fo - a.r.fo);
   const shut = L.lines.map((l, i) => ({ l, i, d: avg(l.filter(Boolean).map(q => q.def)) })).sort((a, b) => b.d - a.d)[0];
@@ -554,18 +595,18 @@ VIEWS.lineup = () => {
   const saved = Object.entries(S.lineups).filter(([k, v]) => v.team === u.team).sort((a, b) => (b[1].saved || '').localeCompare(a[1].saved || '')).slice(0, 4);
   const ro = roster(u.team).sort((a, b) => a.pos === b.pos ? (rating(b) ?? -1) - (rating(a) ?? -1) : a.pos > b.pos ? -1 : 1);
   const opts = sel => D.teams.slice().sort((a, b) => a.name < b.name ? -1 : 1).map(t => `<option value="${t.id}" ${sel === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
-  return title('Game day', 'Pick the opponent and mark who\'s out. You get a game plan, a lineup built for it, and a faceoff plan.') +
+  return title('Game day', 'Pick the opponent and mark who\'s out. You get a game plan, a lineup built for it, and an opponent report.') +
   `<div class="card" style="margin-bottom:18px"><div class="row" style="gap:14px 22px"><label class="small muted row" style="gap:8px">Our team <select id="lteam">${opts(u.team)}</select></label><label class="small muted row" style="gap:8px">Opponent <select id="lopp">${opts(u.opp)}</select></label><button class="btn pri" id="lsave" style="margin-left:auto">Save game-day lineup</button></div></div>
   <div class="card ent" style="--c:${DC[o.div]}"><div class="row sp"><h3>The plan: ${esc(FOCUSL[focus])}</h3>${seg('gfocus', focus, Object.entries(FOCUSL))}</div><p style="margin:0">${why}${u.gfocus && u.gfocus !== sug ? ' <span class="muted">(You changed the focus.)</span>' : ''} Put ${shut ? `line ${shut.i + 1} (${shut.l.filter(Boolean).map(q => esc(last(q.p))).join(', ')})` : 'your best defensive line'} out against their top line of ${O.lines[0].filter(Boolean).map(q => esc(last(q.p))).join(', ')}.</p></div>
   <div class="row" style="align-items:flex-start;gap:18px;margin-top:18px"><div class="card" style="flex:1 1 240px;max-width:300px"><h3>Who's available?</h3><p class="small muted" style="margin:2px 0 6px">${u.out.size} out</p>
   ${ro.map(p => `<label class="row small" style="border-top:1px solid var(--line);padding:7px 0;gap:10px;flex-wrap:nowrap;cursor:pointer"><input type="checkbox" data-av="${p.id}" ${u.out.has(p.id) ? '' : 'checked'} style="width:17px;height:17px"><span style="flex:1">${esc(p.name)} <span class="muted">${p.role}</span></span><b>${rating(p) ?? '–'}</b></label>`).join('')}</div>
-  <div class="card" style="flex:999 1 480px"><div class="row sp"><h3>Lineup vs ${esc(o.name)}</h3><a class="btn" href="#lines">Open Lineup Optimizer</a></div>${L.lines.map((l, i) => unitHTML(l, i, 'F', 'added', focus)).join('')}${L.pairs.map((l, i) => unitHTML(l, i, 'D', 'added', focus)).join('')}
+  <div class="card" style="flex:999 1 480px"><div class="row sp"><h3>Lineup vs ${esc(o.name)}</h3><a class="btn" href="#lines">Open Lineup Optimizer</a></div>${L.lines.map((l, i) => unitHTML(l, i, 'F', 'today', focus)).join('')}${L.pairs.map((l, i) => unitHTML(l, i, 'D', 'today', focus)).join('')}
   <p class="small muted">Extras: ${L.spare.map(q => esc(q.p.name)).join(', ') || 'none'}.</p>
   ${saved.length ? `<h3 style="margin-top:14px">Saved lineups</h3>${saved.map(([k, v]) => `<div class="row sp small" style="border-top:1px solid var(--line);padding:8px 0"><span>${esc(v.saved)}${v.opp ? ' · vs ' + esc(T[v.opp]?.name || v.opp) : ''} · ${v.out?.length || 0} out</span><span class="row"><button class="btn" data-load="${esc(k)}">Load</button><button class="btn" data-del="${esc(k)}">Delete</button></span></div>`).join('')}` : ''}</div></div>
   ${sec(`Opponent report: ${esc(o.name)}`, `${record(o)} · ${ord(standings(o.div).findIndex(t => t.id === o.id) + 1)} in the ${esc(o.div)}`, '<button class="btn" id="ldl">Download report</button>')}
-  <div class="grid g3"><div class="card"><h3 style="margin-bottom:10px">How they play</h3>${kvs([['Goals for/against', `${f2(ox.gfpg)} / ${f2(ox.gapg)} per game`], ['Shot share', p0(ox.sfp)], ['Power-play goals', `${f2(ox.ppg)} per game`], ['Faceoff %', pc(ox.fo) + ADD], ['Last 5', last5]])}</div>
+  <div class="grid g3"><div class="card"><h3 style="margin-bottom:10px">How they play</h3>${kvs([['Goals for/against', `${f2(ox.gfpg)} / ${f2(ox.gapg)} per game`], ['Shot share', p0(ox.sfp)], ['Power-play goals', `${f2(ox.ppg)} per game`], ['Penalty minutes', `${f1(o.pim / o.gp)} per game`], ['Last 5', last5]])}</div>
   <div class="card"><h3 style="margin-bottom:10px">Top threats</h3>${kvs(threats.map(p => [plink(p), `${p.pts} pts · ${f1(p.r.s)} shots/GP${p.gax >= 3 ? ' · <span class="org">running hot</span>' : p.gax <= -3 ? ' · <span class="blue">due</span>' : ''}`]))}</div>
-  <div class="card"><h3 style="margin-bottom:10px">Faceoff plan ${ADD}</h3>${kvs([['Their best', theirC[0] ? `${esc(theirC[0].name)} · ${pc(theirC[0].r.fo)}` : '–'], ...ourC.slice(0, 3).map((p, i) => [i ? 'Option' : 'D-zone draws', `<b>${esc(p.name)}</b> · ${pc(p.r.fo)}`]), ['Their goalies', GKS.filter(g => g.team === u.opp).map(g => `${esc(last(g))} ${g.sv?.toFixed(3).replace(/^0/, '') ?? '–'}`).join(' · ')]])}</div></div>`;
+  <div class="card"><h3 style="margin-bottom:10px">Goalies and shooters</h3>${kvs([['Their goalies', GKS.filter(g => g.team === u.opp && g.gp > 0).sort((a, b) => b.gp - a.gp).slice(0, 2).map(g => `${esc(last(g))} ${g.sv?.toFixed(3).replace(/^0/, '') ?? '–'}`).join(' · ') || '–'], ['Their top shooter', (q => q ? `${esc(q.name)} · ${f1(q.r.s)} shots/GP` : '–')(oro.filter(p => p.gp >= 8).sort((a, b) => b.r.s - a.r.s)[0])], ['Your top shooters', roster(u.team).filter(p => p.gp >= 8 && !u.out.has(p.id)).sort((a, b) => b.r.s - a.r.s).slice(0, 3).map(p => `${esc(last(p))} ${f1(p.r.s)}`).join(' · ')]])}</div></div>`;
 };
 after.lineup = () => {
   const u = ui.lineup;
@@ -573,7 +614,7 @@ after.lineup = () => {
   $('#lopp').onchange = e => { u.opp = e.target.value; u.gfocus = null; route(); };
   document.querySelectorAll('[data-gfocus]').forEach(b => b.onclick = () => { u.gfocus = b.dataset.gfocus; rerender(); });
   document.querySelectorAll('[data-av]').forEach(c => c.onchange = () => { const id = +c.dataset.av; c.checked ? u.out.delete(id) : u.out.add(id); rerender(); });
-  $('#lsave').onclick = async () => { const focus = u.gfocus || planFor(u.opp)[0], L = optimize(u.team, u.out, 'added', focus); await save('lineups', u.team + '-' + Date.now(), { team: u.team, opp: u.opp, focus, basis: 'added', out: [...u.out], lines: L.lines.map(a => a.filter(Boolean).map(q => q.p.id)), pairs: L.pairs.map(a => a.filter(Boolean).map(q => q.p.id)), saved: new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }); toast('Lineup saved. ' + storeNote()); rerender(); };
+  $('#lsave').onclick = async () => { const focus = u.gfocus || planFor(u.opp)[0], L = optimize(u.team, u.out, 'today', focus); await save('lineups', u.team + '-' + Date.now(), { team: u.team, opp: u.opp, focus, basis: 'today', out: [...u.out], lines: L.lines.map(a => a.filter(Boolean).map(q => q.p.id)), pairs: L.pairs.map(a => a.filter(Boolean).map(q => q.p.id)), saved: new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }); toast('Lineup saved. ' + storeNote()); rerender(); };
   document.querySelectorAll('[data-load]').forEach(b => b.onclick = () => { const v = S.lineups[b.dataset.load]; if (v.opp) u.opp = v.opp; u.gfocus = v.focus || null; u.out = new Set(v.out || []); route(); });
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => remove('lineups', b.dataset.del).then(rerender));
   $('#ldl').onclick = () => { const o = T[u.opp], ox = TT[u.opp], oro = roster(u.opp).sort((a, b) => b.pts - a.pts);
@@ -582,6 +623,7 @@ after.lineup = () => {
 
 // ============ TEAM: decisions this week ============
 function decisions(t) {
+  if (!DEMO()) return decisionsReal(t);
   const none = new Set(), opt = optimize(t.id, none, 'added', 'balanced'), cur = currentLines(t.id, none, 'added');
   const gain = opt.strength - strength(cur.lines, cur.pairs, 'balanced');
   const moves = roster(t.id).filter(p => slotOf(cur, p.id) !== slotOf(opt, p.id) && (slotOf(cur, p.id) || slotOf(opt, p.id))).length;
@@ -596,7 +638,45 @@ function decisions(t) {
 }
 
 // ============ HOME ============
+function decisionsReal(t) {
+  const opt = optimize(t.id, new Set(), 'today', 'balanced'), l1 = opt.lines[0].filter(Boolean);
+  const ro = roster(t.id), hot = ro.filter(p => p.gax >= 3).sort((a, b) => b.gax - a.gax)[0], cold = ro.filter(p => p.gax <= -3).sort((a, b) => a.gax - b.gax)[0];
+  const items = [['#1D4E89', 'Lines', `The optimizer's top line: ${l1.map(q => esc(q.p.name)).join(', ')}.`, '#lines', 'Open optimizer']];
+  const lead = ro.slice().sort((a, b) => b.pts - a.pts)[0], ybest = ro.filter(p => p.nahl && p.age != null && p.age <= 18).sort((a, b) => rating(b) - rating(a))[0];
+  if (lead) items.push(['#D9661F', 'Leader', `${plink(lead)} leads the team with ${lead.pts} points in ${lead.gp} games${ybest && ybest.id !== lead.id ? `. Best-rated player 18 or younger: ${plink(ybest)} (${rating(ybest)})` : ''}.`, '#player-' + lead.id, 'View player']);
+  items.push(['#0F766E', 'Next game', 'Scout the next opponent and set the lineup.', '#lineup', 'Open game day']);
+  return `${sec('This week')}<div class="grid g3">${items.map(([c, lab, txt, href, b]) => `<div class="card ent" style="--c:${c}"><span class="tag" style="align-self:flex-start">${lab}</span><div>${txt}</div><div class="acts"><a class="btn" href="${href}">${b}</a></div></div>`).join('')}</div>`;
+}
 VIEWS.overview = () => {
+  const mt = T[ui.myteam], mx = TT[mt.id], rated = D.players.filter(p => p.nahl);
+  const opt = optimize(mt.id, new Set(), 'today', 'balanced'), l1 = opt.lines[0].filter(Boolean);
+  const ro = roster(mt.id), hot = ro.filter(p => p.gax >= 3).sort((a, b) => b.gax - a.gax)[0], cold = ro.filter(p => p.gax <= -3).sort((a, b) => a.gax - b.gax)[0];
+  const young = rated.filter(p => p.age != null && p.age <= 18).sort((a, b) => rating(b) - rating(a) || b.pts - a.pts);
+  const topD = rated.filter(p => p.pos === 'D').sort((a, b) => rating(b) - rating(a) || b.pts - a.pts)[0], ptsL = D.players.slice().sort((a, b) => b.pts - a.pts)[0];
+  const li = (c, txt, href, lab = 'Open') => `<li><span class="b" style="background:${c}"></span><span>${txt}</span><a href="${href}">${lab}</a></li>`;
+  const pshots = sum(G, g => g.shotsRec) / G.length, onice = sum(G, g => g.oniceRec) / G.length;
+  return title('NAHL Command Center', `Stats and tools for NAHL coaches making lineup calls, and for scouts deciding who's ready for the next level. Real NAHL stats through ${fmtDate(D.meta.dataDate)}: ${D.meta.games} games so far this season.`) +
+  `<div class="grid g2" style="margin-top:4px"><div class="card ent" style="--c:#C8102E"><div class="row sp"><h3 style="font-size:20px">For teams</h3><span class="tag">Coaches and GMs</span></div>
+  <p style="margin:0">Set your lines, plan for each opponent, and see who's hot and who's cold.</p>
+  ${kvs([['My team', `${tlink(mt.id)} · ${record(mt)} · ${ord(standings(mt.div).findIndex(z => z.id === mt.id) + 1)} in the ${esc(mt.div)}`], ['Top line', l1.map(q => esc(last(q.p))).join(' · ')], ['Watch', hot ? `${plink(hot)} is running hot` : cold ? `${plink(cold)} is due to heat up` : 'No big swings right now']])}
+  <div class="acts"><a class="btn pri" href="#lines">Optimize lines</a><a class="btn" href="#lineup">Game day</a><a class="btn" href="#myteam">My team</a></div></div>
+  <div class="card ent" style="--c:#1D4E89"><div class="row sp"><h3 style="font-size:20px">For scouts</h3><span class="tag">College and pro scouts</span></div>
+  <p style="margin:0">Every skater with 8+ games gets a 0–100 rating that looks past points. It projects scoring, games played and staying power against players at the same position.</p>
+  ${kvs([['Players rated', `${rated.length} skaters`], ['18 or younger, rated 90+', `${young.filter(p => rating(p) >= 90).length} players`], ['Top-rated defenseman', topD ? `${plink(topD)} · ${esc(T[topD.team].city)}` : '–']])}
+  <div class="acts"><a class="btn pri" href="#players">Prospect board</a><a class="btn" href="#compare">Compare</a><a class="btn" href="#shortlist">Shortlist</a></div></div></div>
+  ${sec('More stats than the NAHL keeps today', 'Some stats get recorded every game, some only at certain rinks, and some not at all. The numbers below are from this season\'s box scores.', '<a class="btn" href="#stats">See the stats we\'re adding</a>')}
+  <div class="grid g3">${kpi('Recorded every game', 7, 'goals, assists, penalties, team shots, goalie saves and more')}${kpi('Recorded at some rinks', 2, `player shots add up in ${p0(pshots)} of games · plus/minus in ${p0(onice)}`, 'org')}${kpi('Not recorded yet', 7, 'blocks, hits, faceoffs, takeaways, giveaways, missed and blocked shots', 'blue')}</div>
+  ${sec('Right now')}<div class="grid g2"><div class="card feed"><div class="row"><span class="dot" style="background:var(--red)"></span><h3>${esc(mt.name)}</h3></div><ul>
+    ${li('var(--good)', `${record(mt)} · ${mt.pts} points · goal differential ${sgn(mt.gf - mt.ga)} · shot share ${p0(mx.sfp)}.`, '#myteam', 'My team')}
+    ${hot ? li('var(--org)', `${esc(hot.name)} has ${shotTxt(hot)}. That rate probably won't last.`, '#player-' + hot.id) : ''}
+    ${cold ? li('var(--blue)', `${esc(cold.name)} has ${shotTxt(cold)}. More should start going in.`, '#player-' + cold.id) : ''}
+  </ul></div>
+  <div class="card feed"><div class="row"><span class="dot" style="background:var(--blue)"></span><h3>For scouts</h3></div><ul>
+    ${li('var(--blue)', `${esc(ptsL.name)} (${esc(T[ptsL.team].city)}) leads the league with ${ptsL.pts} points in ${ptsL.gp} games.`, '#player-' + ptsL.id)}
+    ${young.slice(0, 2).map(p => li('var(--blue)', `${esc(p.name)} (${esc(T[p.team].city)}, ${p.pos}, age ${p.age}) rates ${rating(p)}.`, '#player-' + p.id)).join('')}
+  </ul></div></div>`;
+};
+VIEWS.overviewOld = () => {
   const mt = T[ui.myteam], mx = TT[mt.id], rated = D.players.filter(p => p.full);
   const hidden = D.players.filter(p => p.delta >= 20), uncTop = D.players.filter(p => !p.commit && rating(p) >= 80);
   const opt = optimize(mt.id, new Set(), 'added', 'balanced'), cur = currentLines(mt.id, new Set(), 'added'), gain = opt.strength - strength(cur.lines, cur.pairs, 'balanced');
@@ -617,8 +697,8 @@ VIEWS.overview = () => {
   <div class="grid g3">${kpi('Recorded every game', 7, 'goals, assists, penalties, team shots, goalie saves and more')}${kpi('Recorded at some rinks', 2, `player shots (${p0(pshots)} of games) · plus/minus (${p0(onice)})`, 'org')}${kpi('Not recorded yet', 7, 'blocks, hits, faceoffs, takeaways, giveaways, missed and blocked shots', 'blue')}</div>
   ${sec('This week')}<div class="grid g2"><div class="card feed"><div class="row"><span class="dot" style="background:var(--red)"></span><h3>${esc(mt.name)}</h3></div><ul>
     ${gain >= .5 ? li('var(--blue)', `The Lineup Optimizer has some line changes to look at (${gainTxt(gain)} strength).`, '#lines') : ''}
-    ${hot ? li('var(--org)', `${esc(hot.name)} has ${hot.g} goals on ${hot.tr.s} shots. That rate probably won\'t last.`, '#player-' + hot.id) : ''}
-    ${cold ? li('var(--blue)', `${esc(cold.name)} has ${cold.g} goals on ${cold.tr.s} shots. More should start going in.`, '#player-' + cold.id) : ''}
+    ${hot ? li('var(--org)', `${esc(hot.name)} has ${shotTxt(hot)}. That rate probably won\'t last.`, '#player-' + hot.id) : ''}
+    ${cold ? li('var(--blue)', `${esc(cold.name)} has ${shotTxt(cold)}. More should start going in.`, '#player-' + cold.id) : ''}
     ${li('var(--good)', `${record(mt)} · ${ord(standings(mt.div).findIndex(z => z.id === mt.id) + 1)} in the ${esc(mt.div)} · shot share ${p0(mx.sfp)}.`, '#teams', 'Standings')}
   </ul></div>
   <div class="card feed"><div class="row"><span class="dot" style="background:var(--blue)"></span><h3>For scouts</h3></div><ul>
@@ -629,31 +709,30 @@ VIEWS.overview = () => {
 
 // ============ PROSPECT BOARD ============
 VIEWS.players = () => { const u = ui.players;
-  return title('Prospect board', `Every NAHL skater with a rating. Filter by position, age and whether he\'s committed. Players need 8 games to get a rating.`) +
+  return title('Prospect board', `Every NAHL skater with a rating. Filter by position, age and team. Players need 8 games to get a rating.`) +
   `<div class="card" style="margin-bottom:16px"><div class="row" style="gap:10px 14px"><input type="search" id="pq" placeholder="Search players" value="${esc(u.q)}" aria-label="Search players" style="flex:1 1 180px">
   <select id="ppos" aria-label="Position"><option value="">All positions</option><option value="F" ${u.pos === 'F' ? 'selected' : ''}>Forwards</option><option value="D" ${u.pos === 'D' ? 'selected' : ''}>Defensemen</option></select>
   <select id="pagesel" aria-label="Age"><option value="">Any age</option>${[17, 18, 19, 20].map(a => `<option value="${a}" ${+u.age === a ? 'selected' : ''}>${a} or younger</option>`).join('')}</select>
-  <select id="pcom" aria-label="Commitment"><option value="">Committed or not</option><option value="u" ${u.commit === 'u' ? 'selected' : ''}>Uncommitted</option><option value="c" ${u.commit === 'c' ? 'selected' : ''}>Committed</option></select>
   <select id="pteam" aria-label="Team"><option value="">All teams</option>${D.teams.slice().sort((a, b) => a.name < b.name ? -1 : 1).map(t => `<option value="${t.id}" ${u.team === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
-  <div class="row sp" style="margin-top:12px"><div class="row" style="gap:8px"><span class="small muted">Show</span>${seg('pview', u.view, [['ratings', 'Ratings'], ['stats', 'Added stats per game']])}</div><div class="row"><a class="btn" href="#compare" id="pcmp">Compare (${ui.compare.length})</a><button class="btn" id="pexp">Export CSV</button></div></div></div><div class="card scroll" id="ptable"></div>`; };
-const PB = { ratings: [['name', 'Player', p => p.name, 0], ['team', 'Team', p => p.team, 0], ['role', 'Pos', p => p.role, 0], ['age', 'Age', p => p.age, 1], ['gp', 'GP', p => p.gp, 1], ['pts', 'PTS', p => p.pts, 1], ['nahl', "Today's stats", p => rating(p, 'nahl') ?? -1, 1], ['full', 'With added', p => rating(p) ?? -1, 1], ['delta', 'Gain', p => p.delta ?? -999, 1], ['commit', 'Next level', p => p.commit || '', 0]],
-  stats: [['name', 'Player', p => p.name, 0], ['team', 'Team', p => p.team, 0], ['role', 'Pos', p => p.role, 0], ['pts', 'PTS/GP', p => p.r.pts, 1], ['s', 'Shots', p => p.r.s, 1], ['bk', 'Blocks', p => p.r.bk, 1], ['tk', 'Takeaways', p => p.r.tk, 1], ['h', 'Hits', p => p.r.h, 1], ['fo', 'FO%', p => p.r.fo ?? -1, 1], ['full', 'With added', p => rating(p) ?? -1, 1]] };
+  <div class="row sp" style="margin-top:12px"><div class="row" style="gap:8px"><span class="small muted">Show</span>${seg('pview', u.view, [['ratings', 'Ratings'], ['stats', 'Per game']])}</div><div class="row"><a class="btn" href="#compare" id="pcmp">Compare (${ui.compare.length})</a><button class="btn" id="pexp">Export CSV</button></div></div></div><div class="card scroll" id="ptable"></div>`; };
+const PB = { ratings: [['name', 'Player', p => p.name, 0], ['team', 'Team', p => p.team, 0], ['role', 'Pos', p => p.role, 0], ['age', 'Age', p => p.age ?? -1, 1], ['gp', 'GP', p => p.gp, 1], ['g', 'G', p => p.g, 1], ['a', 'A', p => p.a, 1], ['pts', 'PTS', p => p.pts, 1], ['rt', 'Rating', p => rating(p) ?? -1, 1], ['proj', 'Proj. PTS/GP', p => p.nahl?.proj ?? -1, 1], ['home', 'Hometown', p => p.home || '', 0]],
+  stats: [['name', 'Player', p => p.name, 0], ['team', 'Team', p => p.team, 0], ['role', 'Pos', p => p.role, 0], ['gp', 'GP', p => p.gp, 1], ['gpg', 'G/GP', p => p.r.g, 1], ['apg', 'A/GP', p => p.r.a, 1], ['ptspg', 'PTS/GP', p => p.r.pts, 1], ['s', 'Shots/GP', p => p.r.s, 1], ['pim', 'PIM/GP', p => p.r.pim, 1], ['pm', '+/-', p => p.pm, 1], ['rt', 'Rating', p => rating(p) ?? -1, 1]] };
 after.players = () => {
   const u = ui.players;
   const draw = () => {
-    const cols = PB[u.view]; if (!cols.find(c => c[0] === u.sort)) { u.sort = 'full'; u.dir = -1; }
+    const cols = PB[u.view]; if (!cols.find(c => c[0] === u.sort)) { u.sort = 'rt'; u.dir = -1; }
     const col = cols.find(c => c[0] === u.sort);
     let ps = D.players.filter(p => (!u.q || p.name.toLowerCase().includes(u.q.toLowerCase())) && (!u.team || p.team === u.team) && (!u.pos || p.pos === u.pos) && (!u.age || p.age <= +u.age) && (!u.commit || (u.commit === 'u' ? !p.commit : !!p.commit)) && p.gp >= u.min);
     ps.sort((a, b) => { const x = col[2](a), y = col[2](b); return (x < y ? -1 : x > y ? 1 : 0) * u.dir; });
     const pages = Math.max(1, Math.ceil(ps.length / 25)); u.page = Math.min(u.page, pages - 1);
     const cell = (p, c) => { const v = c[2](p); if (c[0] === 'name') return `<label class="row" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" data-cmp="${p.id}" ${ui.compare.includes(p.id) ? 'checked' : ''} aria-label="Compare ${esc(p.name)}" style="width:16px;height:16px">${plink(p)}</label>`;
-      if (c[0] === 'commit') return p.commit ? `<span class="tag t-good">${esc(p.commit)}</span>` : '<span class="muted small">Uncommitted</span>';
+      if (c[0] === 'rt') return v < 0 ? '–' : `<b>${v}</b>`; if (c[0] === 'proj') return v < 0 ? '–' : f2(v); if (c[0] === 'age') return v < 0 ? '–' : v; if (c[0] === 'pm') return sgn(v); if (c[0] === 'home') return `<span class="small">${esc(v)}</span>`; if (c[0] === 'commit') return p.commit ? `<span class="tag t-good">${esc(p.commit)}</span>` : '<span class="muted small">Uncommitted</span>';
       if (c[0] === 'fo') return p.r.fo == null ? '–' : pc(p.r.fo); if (c[0] === 'delta') return p.delta == null ? '–' : `<span class="${p.delta >= 20 ? 'vio' : ''}">${sgn(p.delta)}</span>`;
       if (['nahl', 'full'].includes(c[0])) return v < 0 ? '–' : c[0] === 'full' ? `<b>${v}</b>` : v; if (typeof v === 'number' && !Number.isInteger(v)) return f2(v); return esc(v); };
     const isAdd = k => ['s', 'bk', 'tk', 'h', 'fo'].includes(k);
     $('#ptable').innerHTML = `<table><thead><tr>${cols.map(c => `<th class="sort ${c[3] ? '' : 'l'}" data-k="${c[0]}" aria-sort="${u.sort === c[0] ? (u.dir > 0 ? 'ascending' : 'descending') : 'none'}">${c[1]}${u.sort === c[0] ? (u.dir > 0 ? ' ▲' : ' ▼') : ''}${isAdd(c[0]) ? '<span class="add">+</span>' : ''}</th>`).join('')}</tr></thead><tbody>
     ${ps.slice(u.page * 25, u.page * 25 + 25).map(p => `<tr>${cols.map((c, i) => `<td class="${i && !c[3] ? 'l' : ''}">${cell(p, c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">No players match these filters.</td></tr>`}</tbody></table>
-    <div class="row sp" style="margin-top:14px"><span class="small muted">${ps.length} players · page ${u.page + 1} of ${pages}${u.view === 'stats' ? ' · <span class="add">+</span> = added stat, not recorded by the NAHL today' : ''}</span><div class="row"><button class="btn" id="pprev" ${u.page ? '' : 'disabled'}>Previous</button><button class="btn" id="pnext" ${u.page < pages - 1 ? '' : 'disabled'}>Next</button></div></div>`;
+    <div class="row sp" style="margin-top:14px"><span class="small muted">${ps.length} players · page ${u.page + 1} of ${pages}</span><div class="row"><button class="btn" id="pprev" ${u.page ? '' : 'disabled'}>Previous</button><button class="btn" id="pnext" ${u.page < pages - 1 ? '' : 'disabled'}>Next</button></div></div>`;
     document.querySelectorAll('#ptable th.sort').forEach(th => th.onclick = () => { const k = th.dataset.k; u.dir = u.sort === k ? -u.dir : (cols.find(c => c[0] === k)[3] ? -1 : 1); u.sort = k; u.page = 0; draw(); });
     document.querySelectorAll('[data-cmp]').forEach(c => c.onchange = () => { const id = +c.dataset.cmp; ui.compare = c.checked ? [...ui.compare.filter(x => x !== id), id].slice(-3) : ui.compare.filter(x => x !== id); $('#pcmp').textContent = `Compare (${ui.compare.length})`; draw(); });
     $('#pprev').onclick = () => { u.page--; draw(); }; $('#pnext').onclick = () => { u.page++; draw(); };
@@ -661,8 +740,8 @@ after.players = () => {
   };
   document.querySelectorAll('[data-pview]').forEach(b => b.onclick = () => { u.view = b.dataset.pview; route(); });
   $('#pq').oninput = e => { u.q = e.target.value; u.page = 0; draw(); };
-  [['#ppos', 'pos'], ['#pagesel', 'age'], ['#pcom', 'commit'], ['#pteam', 'team']].forEach(([s, k]) => $(s).onchange = e => { u[k] = e.target.value; u.page = 0; draw(); });
-  $('#pexp').onclick = () => { const cols = [...PB.ratings, ...PB.stats.slice(3)]; download('prospect-board.csv', [cols.map(c => c[1]).join(',')].concat(u._rows.map(p => cols.map(c => { const v = c[2](p); return typeof v === 'number' ? (v < 0 && c[0] !== 'delta' ? '' : v === -999 ? '' : +v.toFixed(3)) : '"' + String(v).replace(/"/g, '""') + '"'; }).join(','))).join('\n'), 'text/csv'); };
+  [['#ppos', 'pos'], ['#pagesel', 'age'], ['#pteam', 'team']].forEach(([s, k]) => $(s).onchange = e => { u[k] = e.target.value; u.page = 0; draw(); });
+  $('#pexp').onclick = () => { const cols = [...PB.ratings, ...PB.stats.slice(4, 10)]; download('prospect-board.csv', [cols.map(c => c[1]).join(',')].concat(u._rows.map(p => cols.map(c => { const v = c[2](p); return typeof v === 'number' ? (v < 0 && c[0] !== 'pm' ? '' : +v.toFixed(3)) : '"' + String(v).replace(/"/g, '""') + '"'; }).join(','))).join('\n'), 'text/csv'); };
   draw();
 };
 
@@ -671,8 +750,8 @@ VIEWS.scouting = () => {
   const u = ui.scout, list = D.players.filter(p => p.delta != null && (!u.pos || p.pos === u.pos) && (!u.unc || !p.commit) && p.delta >= u.min).sort((a, b) => b.delta - a.delta).slice(0, 30);
   return title('Hidden value', 'Players whose rating jumps once the added stats count. Going by points alone you\'d probably miss them, and they\'re the best argument for tracking more.') +
   `<div class="card" style="margin-bottom:16px"><div class="row" style="gap:12px 18px">${seg('spos', u.pos, [['', 'All'], ['F', 'Forwards'], ['D', 'Defensemen']])}<label class="small row" style="gap:6px"><input type="checkbox" id="sunc" ${u.unc ? 'checked' : ''} style="width:16px;height:16px"> Uncommitted only</label><label class="small muted row" style="gap:6px">Minimum gain <input type="number" id="smin" value="${u.min}" style="width:76px"></label></div></div>
-  <div class="card scroll"><table><thead><tr><th class="l">Player</th><th>Age</th><th>PTS</th><th>Today's stats</th><th>With added</th><th>Gain</th><th class="l">Strengths</th><th></th></tr></thead><tbody>
-  ${list.map(p => `<tr><td class="l">${plink(p)} <span class="muted small">${esc(p.team)} · ${p.role}</span></td><td>${p.age}</td><td>${p.pts}</td><td>${rating(p, 'nahl')}</td><td><b>${rating(p)}</b></td><td class="vio"><b>${sgn(p.delta)}</b></td><td class="l small">${strengths(prof(p, 'added'), 'added')}</td><td>${S.shortlist[p.id] ? '<span class="small muted">Listed</span>' : `<button class="btn" data-add="${p.id}">Shortlist</button>`}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No players match.</td></tr>'}</tbody></table></div>`;
+  <div class="card scroll"><table><thead><tr><th class="l">Player</th><th>Age</th><th>PTS</th><th>Today's stats</th><th>With added</th><th>Gain</th><th class="l">Strengths</th></tr></thead><tbody>
+  ${list.map(p => `<tr><td class="l">${plink(p)} <span class="muted small">${esc(p.team)} · ${p.role}</span></td><td>${p.age}</td><td>${p.pts}</td><td>${rating(p, 'nahl')}</td><td><b>${rating(p)}</b></td><td class="vio"><b>${sgn(p.delta)}</b></td><td class="l small">${strengths(prof(p, 'added'), 'added')}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No players match.</td></tr>'}</tbody></table></div>`;
 };
 after.scouting = () => {
   document.querySelectorAll('[data-spos]').forEach(b => b.onclick = () => { ui.scout.pos = b.dataset.spos; route(); });
@@ -687,22 +766,23 @@ VIEWS.shortlist = () => {
   return title('Shortlist', `Players you\'re following and your notes on them. ${storeNote()}`) +
   `<div class="row" style="margin-bottom:14px"><button class="btn" id="slcmp" ${sl.length >= 2 ? '' : 'disabled'}>Compare top 3</button><button class="btn" id="slexp" ${sl.length ? '' : 'disabled'}>Export CSV</button></div>
   ${sl.length ? `<div class="grid g2">${sl.map(s => `<div class="card ent" style="--c:${DC[T[s.p.team].div]}"><div class="row sp"><h3>${plink(s.p)}</h3>${commitTag(s.p)}</div>
-  ${kvs([['Team', `${tlink(s.p.team)} · ${s.p.role} · age ${s.p.age}`], ['Rating', `${rating(s.p, 'nahl') ?? '–'} today → <b>${rating(s.p) ?? '–'}</b> with added stats`], ['Season', `${s.p.gp} GP · ${s.p.g} G · ${s.p.a} A`], ['Added', esc(s.added || '')]])}
-  <textarea data-note="${s.pid}" rows="2" style="width:100%" placeholder="Scout note">${esc(s.note || '')}</textarea><div class="acts"><button class="btn" data-rm="${s.pid}">Remove</button></div></div>`).join('')}</div>` : '<div class="card"><p class="muted" style="margin:0">No players yet. Add them from Hidden value or a player page.</p></div>'}`;
+  ${kvs([['Team', `${tlink(s.p.team)} · ${s.p.role} · age ${s.p.age}`], ['Rating', `<b>${rating(s.p) ?? '–'}</b>`], ['Season', `${s.p.gp} GP · ${s.p.g} G · ${s.p.a} A`], ['Hometown', esc(s.p.home || '–')], ['Added', esc(s.added || '')]])}
+  <textarea data-note="${s.pid}" rows="2" style="width:100%" placeholder="Scout note">${esc(s.note || '')}</textarea><div class="acts"><button class="btn" data-rm="${s.pid}">Remove</button></div></div>`).join('')}</div>` : '<div class="card"><p class="muted" style="margin:0">No players yet. Add them from a player page.</p></div>'}`;
 };
 after.shortlist = () => {
   document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => remove('shortlist', b.dataset.rm).then(rerender));
   document.querySelectorAll('[data-note]').forEach(t => t.onchange = () => { const s = S.shortlist[t.dataset.note]; save('shortlist', t.dataset.note, { ...s, note: t.value.slice(0, 1000) }); toast('Note saved.'); });
   $('#slcmp').onclick = () => { ui.compare = Object.values(S.shortlist).map(s => PL[s.pid]).filter(Boolean).sort((a, b) => (rating(b) ?? 0) - (rating(a) ?? 0)).slice(0, 3).map(p => p.id); go('compare'); };
-  $('#slexp').onclick = () => download('shortlist.csv', ['Player,Team,Pos,Age,GP,PTS,Rating today,Rating with added,Commitment,Note'].concat(Object.values(S.shortlist).map(s => { const p = PL[s.pid]; return p ? [`"${p.name}"`, p.team, p.role, p.age, p.gp, p.pts, rating(p, 'nahl') ?? '', rating(p) ?? '', p.commit || 'Uncommitted', `"${(s.note || '').replace(/"/g, '""')}"`].join(',') : ''; })).join('\n'), 'text/csv');
+  $('#slexp').onclick = () => download('shortlist.csv', ['Player,Team,Pos,Age,GP,PTS,Rating,Hometown,Note'].concat(Object.values(S.shortlist).map(s => { const p = PL[s.pid]; return p ? [`"${p.name}"`, p.team, p.role, p.age, p.gp, p.pts, rating(p) ?? '', `"${p.home || ''}"`, `"${(s.note || '').replace(/"/g, '""')}"`].join(',') : ''; })).join('\n'), 'text/csv');
 };
 
 // ============ COMPARE ============
 VIEWS.compare = () => {
-  if (!ui.compare.length) ui.compare = D.players.filter(p => p.full && !p.commit && p.pos === 'D').sort((a, b) => b.delta - a.delta).slice(0, 2).map(p => p.id);
+  ui.compare = ui.compare.filter(id => PL[id]);
+  if (!ui.compare.length) ui.compare = D.players.filter(p => p.nahl && p.pos === 'D').sort((a, b) => rating(b) - rating(a) || b.pts - a.pts).slice(0, 2).map(p => p.id);
   const ps = ui.compare.map(id => PL[id]).filter(Boolean);
-  const rows = [['Rating, today\'s stats', p => rating(p, 'nahl'), v => v ?? '–', 0], ['Rating, with added stats', p => rating(p), v => v == null ? '–' : `<b>${v}</b>`, 0], ['Projected points per game', p => p.full?.proj, f2, 0], ['Chance of staying in the league', p => p.full?.pStay, v => v == null ? '–' : ord(v) + ' pct', 0],
-    ['Goals per game', p => p.r.g, f2, 0, 'g'], ['Assists per game', p => p.r.a, f2, 0, 'a'], ['Points per game', p => p.r.pts, f2, 0, 'pts'], ['Shots per game', p => p.r.s, f2, 1, 's'], ['Shot attempts per game', p => p.r.att, f2, 1, 'att'], ['Blocks per game', p => p.r.bk, f2, 1, 'bk'], ['Hits per game', p => p.r.h, f2, 1, 'h'], ['Takeaways per game', p => p.r.tk, f2, 1, 'tk'], ['Giveaways per game (fewer is better)', p => p.r.gv, f2, 1, 'gv'], ['Faceoff %', p => p.r.fo, pc, 1, 'fo']];
+  const rows = [['Rating', p => rating(p), v => v == null ? '–' : `<b>${v}</b>`, 0], ['Projected points per game', p => p.nahl?.proj, f2, 0], ['Projected games (of 60)', p => p.nahl?.gp, v => v == null ? '–' : Math.round(v), 0], ['Chance of staying in the league', p => p.nahl?.pStay, v => v == null ? '–' : ord(v) + ' pct', 0],
+    ['Goals per game', p => p.r.g, f2, 0, 'g'], ['Assists per game', p => p.r.a, f2, 0, 'a'], ['Points per game', p => p.r.pts, f2, 0, 'pts'], ['Shots per game', p => p.r.s, f2, 0, 's'], ['Penalty minutes per game', p => p.r.pim, f2, 0, 'pim'], ['Plus/minus per game', p => p.r.pm, f2, 0, 'pm']];
   const opts = D.players.filter(p => p.gp >= 8).sort((a, b) => a.name < b.name ? -1 : 1);
   return title('Compare players', 'Put up to three players side by side. Small numbers show where he ranks at his position.') +
   `<div class="card" style="margin-bottom:18px"><div class="row">${[0, 1, 2].map(i => `<select data-ci="${i}" aria-label="Player ${i + 1}" style="flex:1 1 200px"><option value="">${i < 2 ? 'Choose a player' : 'Add a third player'}</option>${opts.map(p => `<option value="${p.id}" ${ps[i]?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.team)} · ${p.role}</option>`).join('')}</select>`).join('')}</div></div>
@@ -714,7 +794,7 @@ after.compare = () => document.querySelectorAll('[data-ci]').forEach(s => s.onch
 
 // ============ STATS WE'RE ADDING ============
 VIEWS.stats = () => {
-  const pshots = sum(G, g => g.shotsRec) / G.length, onice = sum(G, g => g.oniceRec) / G.length;
+  const RG = DATA.real.games, pshots = sum(RG, g => g.shotsRec) / RG.length, onice = sum(RG, g => g.oniceRec) / RG.length;
   const moved = D.players.filter(p => p.delta != null && Math.abs(p.delta) >= 10).length, rated = D.players.filter(p => p.delta != null).length;
   let spots = 0, total = 0; D.teams.forEach(t => { const a = optimize(t.id, new Set(), 'today', 'balanced'), b = optimize(t.id, new Set(), 'added', 'balanced'); roster(t.id).forEach(p => { const x = slotOf(a, p.id), y = slotOf(b, p.id); if (x || y) { total++; if (x !== y) spots++; } }); });
   const every = [['Goals and assists', 'Every game'], ['Power-play and shorthanded goals', 'Every game'], ['Penalty minutes', 'Every game'], ['Team shots on goal', 'Every game'], ['Goalie saves and goals against', 'Every game'], ['Game-winning goals', 'Every game'], ['Wins, losses, overtime', 'Every game']];
@@ -727,7 +807,7 @@ VIEWS.stats = () => {
     ['Giveaways', 'Phase 2', 'Who\'s turning the puck over', 'Decisions with the puck under pressure']];
   return title("Stats we're adding", 'The NAHL keeps the basics every game. A couple of stats only get recorded at some rinks, and a lot of what shows a player\'s real value isn\'t recorded at all. We\'re proposing one trained tracker per game to fill those gaps.') +
   `<div class="grid g3"><div class="card ent" style="--c:#17693A"><h3>Recorded every game</h3><p class="small muted" style="margin:0">What the NAHL publishes today.</p><ul style="margin:0;padding-left:18px;line-height:1.8">${every.map(([a]) => `<li>${a}</li>`).join('')}</ul></div>
-  <div class="card ent" style="--c:#D9661F"><h3>Recorded at some rinks</h3><p class="small muted" style="margin:0">Scorekeepers don't always fill these in.</p>${kvs([['Shots by player', `complete in <b>${p0(pshots)}</b> of games`], ['Plus/minus', `on-ice players in <b>${p0(onice)}</b> of games`]])}<p class="small muted" style="margin:0">Games with missing data are left out, not counted as zero. <a href="#quality">See which rinks</a></p></div>
+  <div class="card ent" style="--c:#D9661F"><h3>Recorded at some rinks</h3><p class="small muted" style="margin:0">Scorekeepers don't always fill these in. Real numbers from this season's ${RG.length} NAHL box scores.</p>${kvs([['Shots by player', `complete in <b>${p0(pshots)}</b> of games`], ['Plus/minus', `on-ice players in <b>${p0(onice)}</b> of games`]])}<p class="small muted" style="margin:0">Games with missing data are left out, not counted as zero. <a href="#quality">See which rinks</a></p></div>
   <div class="card ent" style="--c:#1D4E89"><h3>Not recorded yet ${ADD}</h3><p class="small muted" style="margin:0">Logged live by one tracker per game.</p><ul style="margin:0;padding-left:18px;line-height:1.8">${add.map(([a, ph]) => `<li>${a} <span class="muted small">· ${ph}</span></li>`).join('')}</ul></div></div>
   ${sec('What changes when we add them', 'Based on the demo league.')}
   <div class="grid g3">${kpi('Ratings that move 10+ points', moved, `of ${rated} rated players`, 'blue')}${kpi('Hidden-value players', D.players.filter(p => p.delta >= 20).length, 'rate 20+ higher with added stats', 'vio')}${kpi('Lineup spots that change', p0(spots / total), 'across all 36 teams with the added stats')}</div>
@@ -740,14 +820,15 @@ VIEWS.stats = () => {
 
 // ============ PLAY DEMO steps ============
 function tourSteps() {
-  const hv = D.players.filter(p => p.pos === 'D' && p.delta != null && !p.commit).sort((a, b) => b.delta - a.delta)[0];
+  const dl = p => p.full && p.nahl ? p.full.rating - p.nahl.rating : -999, hv = DATA.demo.players.filter(p => p.pos === 'D').sort((a, b) => dl(b) - dl(a))[0];
   return [['overview', 'What this is', 'A tool for NAHL teams making decisions during the season, and for scouts looking at NAHL players for the next level.'],
     ['myteam', 'Your team', 'Your record, how you stack up in the division and league, ratings for the whole roster, and what to look at this week.'],
-    ['lines', 'The Lineup Optimizer', 'Builds lines and D pairs from your roster and shows who moves. Flip between today\'s stats and the added stats to see what changes.'],
-    ['lineup', 'Game day', 'Pick the opponent and who\'s out. You get a game plan, a lineup, matchups and a faceoff plan.'],
-    ['players', 'The prospect board', 'Every NAHL skater with a rating. Filter by position, age and commitment.'],
+    ['lines', 'The Lineup Optimizer', 'Builds lines and D pairs from the roster using the stats the NAHL keeps today, with the reason for each spot.'],
+    ['lineup', 'Game day', 'Pick the opponent and who\'s out. You get a game plan, a lineup, matchups and an opponent report.'],
+    ['players', 'The prospect board', 'Every NAHL skater with a rating. Filter by position, age and team.'],
+    ['stats', 'The stats we\'re adding', 'What the NAHL keeps now, what only some rinks keep, and what we want to add. From here on the pages use a made-up demo league, because the added stats don\'t exist yet.'],
+    ['demolines', 'Lines with added stats', 'The same optimizer on the demo league. Flip between today\'s stats and the added stats to see how many spots change.'],
     ['scouting', 'Hidden value', 'Players who are better than their points. Their rating jumps once blocks, takeaways and faceoffs count.'],
-    [`player-${hv.id}`, 'Two ratings', `${hv.name} rates ${rating(hv, 'nahl')} with today\'s stats and ${rating(hv)} with the added stats. The page shows where the difference comes from.`],
-    ['stats', 'The stats we\'re adding', 'What the NAHL keeps now, what only some rinks keep, and what we want to add.']];
+    [`player-${hv.id}`, 'Two ratings', `${hv.name} rates ${hv.nahl.rating} with today\'s stats and ${hv.full.rating} with the added stats. The page shows where the difference comes from.`]];
 }
 }

@@ -29,6 +29,8 @@ th:first-child,td:first-child,.l{text-align:left}td:not(:first-child){white-spac
 .add{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--blue);border:1px solid currentColor;border-radius:3px;padding:0 4px;margin-left:6px;line-height:15px;vertical-align:1px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}.seg .btn{border:0;border-radius:0;min-height:38px}.seg .btn+.btn{border-left:1px solid var(--line)}
 .slot{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.slot:first-of-type{border-top:0}
+.demobar{background:#FFF4E5;border:1px solid #F3C98B;color:#6B3D00;border-radius:6px;padding:10px 14px;margin:0 0 18px;font-size:14px}
+body.demo #datapill{background:#FFF4E5;color:#6B3D00;border-color:#F3C98B}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -86,25 +88,26 @@ canvas.cardprev{width:100%;max-width:340px;border-radius:12px;border:1px solid v
   <a href="#teams" data-r="teams">Standings</a>
   <div class="grp">FOR SCOUTS</div>
   <a href="#players" data-r="players">Prospect board</a>
-  <a href="#scouting" data-r="scouting">Hidden value</a>
   <a href="#compare" data-r="compare">Compare players</a>
   <a href="#shortlist" data-r="shortlist">Shortlist</a>
-  <div class="grp">THE STATS</div>
+  <div class="grp">TRACKING DEMO</div>
   <a href="#stats" data-r="stats">Stats we're adding</a>
-  <a href="#metrics" data-r="metrics">Metric dictionary</a>
-  <div class="grp">BEHIND THE SCENES</div>
+  <a href="#scouting" data-r="scouting">Hidden value</a>
+  <a href="#demolines" data-r="demolines">Lines with added stats</a>
   <a href="#tracker" data-r="tracker">Tracker app</a>
+  <div class="grp">BEHIND THE SCENES</div>
   <a href="#quality" data-r="quality">Data quality <span class="badge" id="nbadge" hidden></span></a>
+  <a href="#metrics" data-r="metrics">Metric dictionary</a>
   <a href="#setup" data-r="setup">Rollout plan</a>
   <a href="#studio" data-r="studio">League marketing</a>
-  <div class="me"><label for="myteamsel" style="font-size:12px;color:#9AA2AC">My team</label><select id="myteamsel" style="width:100%;margin:6px 0 10px;background:#1E232A;color:#fff;border:1px solid #333A43;border-radius:5px;padding:7px 8px;font-size:13px"></select><span class="pill">Synthetic demo data</span></div>
+  <div class="me"><label for="myteamsel" style="font-size:12px;color:#9AA2AC">My team</label><select id="myteamsel" style="width:100%;margin:6px 0 10px;background:#1E232A;color:#fff;border:1px solid #333A43;border-radius:5px;padding:7px 8px;font-size:13px"></select><span class="pill" style="font-size:11px">Real NAHL data · demo pages marked</span></div>
 </aside>
 <div class="wrap">
   <div class="bar"><div class="row"><button class="btn menu" id="menu" aria-label="Open navigation" aria-controls="side">Menu</button><div class="crumb" id="crumb">NAHL</div></div>
-  <div class="row"><span class="pill">● Synthetic data · illustrative only</span><button class="btn" id="fbopen">Feedback</button><button class="btn pri" id="tour">▶ Play demo</button></div></div>
+  <div class="row"><span class="pill" id="datapill">● NAHL data</span><button class="btn" id="fbopen">Feedback</button><button class="btn pri" id="tour">▶ Play demo</button></div></div>
   <main id="view"><p class="muted">Loading league data…</p></main>
 </div>
 </div>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
